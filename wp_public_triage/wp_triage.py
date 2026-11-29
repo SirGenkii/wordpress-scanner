@@ -4,30 +4,19 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
-import http.client
-import ipaddress
 import json
 import re
 import socket
-import ssl
-import time
-from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlsplit, urlunsplit
-from urllib.robotparser import RobotFileParser
+from urllib.parse import urljoin, urlsplit
 
-AGENT = "WP-Public-Triage"
-USER_AGENT = AGENT + "/0.1 (public-page diagnostic)"
-MAX_BYTES = 1024 * 1024
 SPAM = re.compile(r"\b(?:viagra|cialis|casino|casinos|slots|porn|pornhub|levitra|kamagra)\b", re.I)
 DEFACED = re.compile(r"\b(?:hacked\s+by|pwned\s+by|defaced\s+by)\b", re.I)
 VOID = set("area base br col embed hr img input link meta param source track wbr".split())
 MUTED = {"script", "style", "noscript", "template", "head"}
 SKIP_PATH = re.compile(r"(?:wp-admin|wp-login|wp-json|wp-content|wp-includes|xmlrpc|\.git|\.env)", re.I)
 SOCIAL = {"facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com", "youtube.com", "youtu.be", "tiktok.com", "pinterest.com", "wordpress.org", "wordpress.com", "google.com", "maps.google.com", "wa.me"}
-REQUEST_TIMES = {}
 LIMITATIONS = [
     "Observations publiques uniquement ; aucun accès aux fichiers, à la base ou aux journaux du serveur.",
     "JavaScript et CSS externes non exécutés ; contenu conditionnel ou interne potentiellement invisible.",
@@ -36,190 +25,17 @@ LIMITATIONS = [
 ]
 
 
-def utcnow():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def normalize_url(value):
-    value = value.strip()
-    if not value or re.search(r"[\x00-\x20\x7f]", value):
-        raise ValueError("URL vide ou caractères de contrôle/espaces")
-    if "://" not in value:
-        value = "https://" + value
-    p = urlsplit(value)
-    if p.scheme not in {"http", "https"} or p.username is not None or p.password is not None:
-        raise ValueError("HTTP(S) sans identifiants uniquement")
-    host = (p.hostname or "").rstrip(".").lower()
-    if not host or "%" in host or "\\" in host:
-        raise ValueError("Nom d’hôte invalide")
-    try:
-        host = str(ipaddress.ip_address(host))
-    except ValueError:
-        host = host.encode("idna").decode("ascii")
-        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", host):
-            raise ValueError("Nom d’hôte invalide")
-    port = p.port or (443 if p.scheme == "https" else 80)
-    if port != (443 if p.scheme == "https" else 80):
-        raise ValueError("Ports HTTP/HTTPS standards uniquement")
-    if any(key.lower() in {"action", "logout", "add-to-cart", "_wpnonce"} for key in parse_qs(p.query)):
-        raise ValueError("URL avec action potentiellement modificatrice ignorée")
-    netloc = "[" + host + "]" if ":" in host else host
-    return urlunsplit((p.scheme, netloc, p.path or "/", p.query, ""))
-
-
-def host_key(url):
-    host = urlsplit(url).hostname or ""
-    return host[4:] if host.startswith("www.") else host
-
-
-def origin(url):
-    p = urlsplit(url)
-    return p.scheme + "://" + p.netloc
-
-
-def public_endpoint(url):
-    p = urlsplit(normalize_url(url))
-    port = 443 if p.scheme == "https" else 80
-    answers = socket.getaddrinfo(p.hostname, port, type=socket.SOCK_STREAM)
-    addresses = list(dict.fromkeys(answer[4][0] for answer in answers))
-    if not addresses:
-        raise ValueError("Résolution DNS vide")
-    for address in addresses:
-        ip = ipaddress.ip_address(address)
-        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-            raise ValueError("Adresse réseau non publique bloquée")
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-            raise ValueError("Adresse IPv4 encapsulée bloquée")
-        if isinstance(ip, ipaddress.IPv6Address) and any(ip in ipaddress.ip_network(prefix) for prefix in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")):
-            raise ValueError("Adresse IPv6 de transition bloquée")
-    return addresses[0], port
-
-
-class PinnedHTTP(http.client.HTTPConnection):
-    def connect(self):
-        self.sock = socket.create_connection((self.public_ip, self.port), self.timeout)
-
-
-class PinnedHTTPS(http.client.HTTPSConnection):
-    def connect(self):
-        sock = socket.create_connection((self.public_ip, self.port), self.timeout)
-        try:
-            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
-        except Exception:
-            sock.close()
-            raise
-
-
-class Fetcher:
-    """GET bornés, IP épinglée, robots, aucune destination externe suivie."""
-    def __init__(self, timeout=10, delay=1.05, max_requests=18):
-        self.timeout, self.delay, self.max_requests = timeout, delay, max_requests
-        self.requests = 0
-        self.last_request, self.robots_cache, self.crawl_delays = REQUEST_TIMES, {}, {}
-
-    def _single(self, url, profile):
-        if self.requests >= self.max_requests:
-            raise ValueError("Budget de requêtes atteint")
-        url = normalize_url(url)
-        ip, port = public_endpoint(url)
-        p = urlsplit(url)
-        domain = host_key(url)
-        delay = max(self.delay, self.crawl_delays.get(origin(url), 0))
-        remaining = delay - (time.monotonic() - self.last_request.get(domain, 0))
-        if remaining > 0:
-            time.sleep(remaining)
-        headers = {"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml,text/plain", "Accept-Encoding": "identity"}
-        if profile == "mobile":
-            headers["User-Agent"] = "Mozilla/5.0 (Linux; Android 13; Mobile) " + USER_AGENT
-        elif profile == "referrer":
-            headers["Referer"] = "https://www.google.com/"
-        connection_type = PinnedHTTPS if p.scheme == "https" else PinnedHTTP
-        conn = connection_type(p.hostname, port=port, timeout=self.timeout)
-        conn.public_ip = ip
-        self.requests += 1
-        self.last_request[domain] = time.monotonic()
-        try:
-            conn.request("GET", p.path + ("?" + p.query if p.query else ""), headers=headers)
-            response = conn.getresponse()
-            body = response.read(MAX_BYTES + 1)
-            truncated = len(body) > MAX_BYTES
-            body = body[:MAX_BYTES]
-            content_type = response.getheader("Content-Type", "")
-            charset = re.search(r"charset\s*=\s*[\"']?([\w-]+)", content_type, re.I)
-            encoding = charset.group(1) if charset else "utf-8"
-            try:
-                text = body.decode(encoding, errors="replace")
-            except LookupError:
-                text = body.decode("utf-8", errors="replace")
-            return {"status": response.status, "text": text, "content_type": content_type,
-                    "location": response.getheader("Location"), "truncated": truncated,
-                    "sha256": hashlib.sha256(body).hexdigest(),
-                    "compressed": response.getheader("Content-Encoding", "identity").lower() not in {"", "identity"}}
-        finally:
-            conn.close()
-
-    def robots_allowed(self, url):
-        key = origin(url)
-        if key not in self.robots_cache:
-            result = self.fetch(key + "/robots.txt", respect_robots=False)
-            status = result.get("status")
-            if result.get("error") or result.get("external_redirect") or result.get("truncated") or result.get("compressed"):
-                self.robots_cache[key] = (None, "robots.txt illisible")
-            elif status in {404, 410}:
-                self.robots_cache[key] = (True, "robots.txt absent")
-            elif status is not None and 200 <= status < 300:
-                if "text/html" in result.get("content_type", "").lower() or re.search(r"<!doctype\s+html|<html\b|<title\b", result.get("text", ""), re.I):
-                    self.robots_cache[key] = (None, "robots.txt renvoie une page HTML/challenge ; non interprétée")
-                    return False, self.robots_cache[key][1]
-                parser = RobotFileParser()
-                parser.parse(result.get("text", "").splitlines())
-                wait = parser.crawl_delay(AGENT) or parser.crawl_delay("*") or 0
-                rate = parser.request_rate(AGENT) or parser.request_rate("*")
-                if rate and rate.requests:
-                    wait = max(wait, rate.seconds / rate.requests)
-                if wait > 30:
-                    self.robots_cache[key] = (None, "robots.txt demande un délai supérieur à 30 s")
-                else:
-                    self.crawl_delays[key] = wait
-                    self.robots_cache[key] = (parser, "robots.txt lu")
-            else:
-                self.robots_cache[key] = (None, "robots.txt inaccessible (HTTP %s)" % status)
-        rule, reason = self.robots_cache[key]
-        if rule is None:
-            return False, reason
-        if rule is True:
-            return True, reason
-        return rule.can_fetch(AGENT, url), "robots.txt interdit cette URL"
-
-    def fetch(self, url, profile="direct", respect_robots=True):
-        result = {"requested_url": url, "final_url": url, "profile": profile, "fetched_at": utcnow(), "redirects": []}
-        try:
-            current = normalize_url(url)
-            initial_host = host_key(current)
-            seen = set()
-            for _ in range(4):
-                if current in seen:
-                    raise ValueError("Boucle de redirection")
-                seen.add(current)
-                if respect_robots:
-                    allowed, reason = self.robots_allowed(current)
-                    if not allowed:
-                        raise ValueError(reason)
-                page = self._single(current, profile)
-                result.update(page)
-                result["final_url"] = current
-                if page["status"] not in {301, 302, 303, 307, 308} or not page.get("location"):
-                    return result
-                destination = normalize_url(urljoin(current, page["location"]))
-                result["redirects"].append({"url": current, "status": page["status"], "destination": destination})
-                if host_key(destination) != initial_host:
-                    result["external_redirect"] = destination
-                    return result
-                current = destination
-            raise ValueError("Limite de redirections atteinte")
-        except (OSError, ValueError, http.client.HTTPException, ssl.SSLError) as exc:
-            result["error"] = str(exc)[:250]
-            return result
+# Shared collection is also importable when this legacy example is run directly.
+try:
+    from .collection import (
+        Fetcher, PinnedHTTP, PinnedHTTPS, host_key, normalize_url, origin,
+        public_endpoint, utcnow,
+    )
+except ImportError:
+    from collection import (
+        Fetcher, PinnedHTTP, PinnedHTTPS, host_key, normalize_url, origin,
+        public_endpoint, utcnow,
+    )
 
 
 class PageParser(HTMLParser):

@@ -1,0 +1,33 @@
+# Identifiants et configuration locale ; seul le modèle vide est versionné.
+.env
+.env.*
+!.env.example
+
+# Environnement et caches Python.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.playwright-mcp/
+
+# Corpus, caches et sorties locales, sans fixtures de test.
+/data/
+/wp_public_triage/data/
+/.cache/
+/cache/
+/results/
+/results_profiles/
+/discovery/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
+*.db
+*.db-wal
+*.db-shm
+*.sqlite.lock
+*.sqlite3.lock
+*.db.lock

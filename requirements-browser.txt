@@ -1,0 +1,3 @@
+# Optional browser runtime; install inside the project .venv only.
+# Verified against the official PyPI release dated 2026-11-14.
+playwright==1.65.2

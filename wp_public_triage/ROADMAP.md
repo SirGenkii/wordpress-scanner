@@ -1,4 +1,11 @@
-# Feuille de route
+# Feuille de route v0 — historique
+
+**Statut : proposition antérieure, conservée comme historique.** L'ordre ci-dessous
+ne pilote plus le projet. La [roadmap active](../ROADMAP.md) place la découverte
+d'agences, leurs références et la persistance en premier. Le [cadrage actuel](../docs/PROJECT.md)
+et [l'audit exécuté](../docs/AUDIT.md) distinguent capacités présentes et propositions.
+Les précautions de diagnostic, d'isolation navigateur et de périmètre autorisé ci-dessous
+restent pertinentes pour les étapes ultérieures. Aucun des anciens jalons n'est déclaré réalisé.
 
 ## Objectif produit
 

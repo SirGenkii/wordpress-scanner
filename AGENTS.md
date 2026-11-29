@@ -8,6 +8,50 @@ L'objectif produit est de constituer un corpus de sites commercialement identifi
 
 Priorité actuelle : rechercher des agences proposant du WordPress dans une zone, explorer leurs références et conserver les sites clients découverts. Un second canal de découverte d'entreprises par zone alimentera ensuite le même socle.
 
+Demande utilisateur du 23 novembre 2026 : augmenter le corpus de sites WordPress et
+développer le tri des façades présentant des anomalies publiques. Privilégier les
+parcours utiles de bout en bout, avec déduplication et preuves, sous le plafond API
+global de 0,10 USD. Une façade cassée ou un contenu suspect ne prouve pas un piratage ;
+les contrôles publics passifs restent distincts de tout test actif de sécurité.
+
+Continuation autonome demandée : enchaîner les incréments utiles qui restent dans
+ces autorisations et communiquer les bilans intermédiaires pendant le travail.
+Un premier résultat ou une suite de tests verte ne constitue pas à lui seul une
+raison d'arrêter et de redemander la permission de continuer. Respecter les limites
+persistantes ; documenter tout accès manquant ou besoin réel d'arbitrage utilisateur.
+
+Objectif utilisateur demandé ensuite : élargir les recherches jusqu'à environ
+50 sites WordPress avec une anomalie publique à vérifier, ou jusqu'à une
+indisponibilité réelle de l'API, dans les limites persistantes. Compter des sites
+dédupliqués avec preuve WordPress et constat daté ; les refus, inconnus, notes
+seules et anciennes références 404 non publiées actuellement restent hors compteur.
+Une limite technique locale n'est pas présentée comme une panne du fournisseur.
+
+Le seuil de 50 a été atteint le 25 novembre 2026. Demande explicite du 26 novembre :
+élargir encore le corpus et accumuler des informations pour les vérifications
+futures. Cette passe privilégie les nouvelles références et leur qualification,
+sans exiger une anomalie pour conserver un site. Le plafond financier global de
+0,10 USD, les preuves, refus, déduplication et séparation des revues restent en vigueur.
+
+Demande suivante du 26 novembre : analyser le corpus et poursuivre une collecte
+WordPress ciblant des besoins possibles de dépannage, avec de nouvelles régions
+et activités. Le seuil historique de 50 n'est plus un critère d'arrêt de cette
+passe. Privilégier les parcours publics publiés utiles (contact, devis, réservation,
+prestations), les constats techniques datés et le rendement réel des sources.
+Le plafond API global reste 0,10 USD ; aucun test actif ni envoi commercial ajouté.
+
+**Demande explicite du 29 novembre, postérieure aux plafonds historiques ci-dessus :**
+continuer à enrichir la base ; le propriétaire a configuré les limites de
+consommation directement dans le compte du scraper et demande de s'appuyer sur
+ce réglage. Le contrôle gratuit du 29 novembre constate `money.limits.day.total`
+à 0,20 USD chez DataForSEO. Le mode de budget fournisseur doit être activé
+explicitement avec cette preuve ; une réponse API seule ne change pas les droits.
+Le plafond historique de 0,10 USD reste le défaut des bases sans cet amendement.
+Ne pas convertir la limite quotidienne du compte en plafond cumulatif, remettre
+les compteurs à zéro, modifier le compte ou recharger le crédit. Les coûts,
+réservations incertaines, bornes de collecte et refus restent conservés. Un refus
+de quota fournisseur est distinct d'une panne API.
+
 Lire `docs/PROJECT.md` et `ROADMAP.md` avant un changement structurant. Ces documents sont un cadrage de travail : distinguer les demandes explicites du propriétaire, les recommandations et les décisions encore ouvertes. Ne pas présenter une hypothèse comme une décision validée.
 
 ## Méthode
@@ -58,7 +102,10 @@ Tu peux créer ou améliorer les scripts, outils de développement et skills pro
 
 ## Validation et livraison
 
-Dans la v0 d'origine, les tests se lancent avec `python3 -m unittest discover -s tests -v`. Vérifier cette commande dans le dépôt courant et l'actualiser si nécessaire.
+Depuis la racine du dépôt : `python3 -m unittest discover -s wp_public_triage/tests -v`.
+Depuis `wp_public_triage/` : `python3 -m unittest discover -s tests -t .. -v`.
+L'option `-t ..` rend le nouveau paquet importable ; l'ancienne commande sans cette option ne couvre plus correctement la suite étendue.
+Les deux chemins ont été vérifiés lors de la livraison du premier incrément ; vérifier à nouveau après évolution du dépôt.
 
 Tester les risques réellement introduits : attribution de liens, doublons, reprise, alias, refus d'accès, conservation des preuves et faux positifs. Une fixture simulée ne démontre ni la couverture Web réelle ni la rentabilité commerciale.
 

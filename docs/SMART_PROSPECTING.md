@@ -1,0 +1,595 @@
+# Analyse du corpus et prospection publique ciblée — 26 novembre 2026
+
+**Demande utilisateur :** analyser le corpus, poursuivre un scraping intelligent
+des sites WordPress et tester d'autres régions et secteurs pour rechercher des
+besoins de dépannage. L'objectif historique de 50 dossiers a déjà été atteint ;
+il ne termine pas cette nouvelle passe.
+
+**Situation de départ historique :** 1 620 fiches, 802 candidats WordPress détectés,
+20 probables et 275 appels API / 0,0414 USD décomptés. Ces chiffres précèdent le
+nettoyage des sources ci-dessous. Le plafond global reste **0,10 USD**, réserves
+historiques incluses. Aucun achat, formulaire soumis, contact commercial ou audit
+actif de sécurité n'est inclus.
+
+## Parcours retenu
+
+Le plan local reprenable `research:20261126-public-repairs` et sa configuration
+opérationnelle `data/jobs/research-driver-20261126.py` réutilisent les modules du
+projet ; les données, secrets et configuration datée restent ignorés par Git.
+
+1. Recalculer les analyses manquantes du cache avec leurs versions, sans changer
+   les dates de collecte ni appeler le fournisseur.
+2. Recontrôler les dossiers publics techniques connus, puis les 139 WordPress
+   initialement admissibles encore sans contrôle de liens, après tri des sources.
+   Les nouveaux WordPress obtenus par qualification du cache sont ajoutés séparément.
+3. Observer les 94 références candidates non visitées, liées à des réalisations
+   Digiflow publiées ; les 76 autres références non observées sont ambiguës et ne
+   sont pas transformées automatiquement en cibles clients.
+4. Tester les recherches régionales et sectorielles ci-dessous. Après chaque
+   incrément, les nouveaux WordPress détectés reçoivent à leur tour des contrôles
+   de parcours publics, indépendamment de leur canal de découverte.
+
+Les parcours utilisent seulement des URL déjà observées ou réellement publiées :
+contact, devis, prestations, réservations et commandes publiques. Les pages privées,
+administratives, paniers et paiements sont exclus du contrôleur existant. Aucun
+formulaire n'est soumis et un HTTP 200 ne certifie pas qu'un formulaire fonctionne.
+Les variantes d'URL, refus, pages partielles et limites de couverture sont conservés.
+
+## Nouvelles recherches, choix locaux réversibles
+
+Quatre groupes d'agences inédits : Amiens/Arras/Dunkerque ;
+Besançon/Belfort/Mulhouse ; Lorient/Quimper/Vannes ; Albi/Montauban/Perpignan.
+Chaque groupe est suivi d'un approfondissement de ses références. Le propre CMS
+de l'agence ne décide pas du CMS de ses clients.
+
+Six cellules d'entreprises : pension canine Amiens et Arras ; camping Quimper et
+Vannes ; traiteur Albi et Montauban. Le suffixe de recherche `site officiel` est
+un essai de ciblage, jamais une preuve d'identité ou de propriété. Le secteur
+analysé reste le véritable métier, sans ce suffixe. Requête et implantation
+observée restent distinctes. Les coûts nominaux des 18 nouvelles recherches
+Standard totalisent **0,0108 USD**, soit un global projeté de 0,0522 USD si les
+18 soumissions réussissent au coût constaté ; ce n'est pas un nouveau budget.
+
+Les anciens presets d'erreurs ne sont pas repayés : les six expressions simples
+ont surtout fourni du support ou des tutoriels. La sonde `.fr` majorée a fourni
+les observations PHP pertinentes déjà conservées et réanalysables gratuitement.
+Les extensions suivantes seront choisies selon les WordPress effectivement
+détectés, les observations utiles et le bruit des sources, dans le plafond global.
+
+## Corrections de qualité nécessaires avant la collecte
+
+- `references-15` retire une conférence WordPress.tv citée dans un projet GLOBALIS
+  et les liens du bloc local « Nos ressources utiles » de Codeur. Ce sont des
+  ressources, pas les sites clients de ces réalisations. Les URL exactes, anciennes
+  claims et revues restent conservées ; des exemples corporate voisins sont testés.
+- `business-selection-4` réduit de 38 à 9 les candidats automatiques d'un ancien
+  échantillon de 60 résultats : les huit sites propres et un cas ambigu restent
+  présents. Les 29 sorties sont des annuaires, plateformes ou contenus éditoriaux.
+  Une acceptation humaine reste consultable, avec le classement automatique
+  distinct et sans devenir une qualification automatique. Un rejet n'est jamais
+  converti en acceptation. La revue entreprise porte activité/ville et ne devient
+  pas une exclusion universelle du site dans les autres canaux.
+- `front-7` admet sur une page longue seulement deux diagnostics PHP natifs
+  structurés, distincts par fichier et ligne. Les bornes 32 000 caractères,
+  collecte complète et protections citations/Q&A restent actives ; les messages
+  génériques restent limités aux pages courtes. Le livre LeThiers est un faux
+  négatif corrigé ; Paul-B tronqué reste inconnu. Un avertissement répété sur la
+  même ligne ne devient pas deux preuves.
+- `technology-3` reconnaît seulement les ressources différées déclarées par un
+  script explicitement LiteSpeed. `src` est prioritaire ; une déclaration locale
+  `data-src` n'est pas une exécution JavaScript démontrée. Le critère de deux
+  familles WordPress ne change pas. Trois omissions ont été confirmées sur cache,
+  dates et SHA inchangés ; les images d'un blog et configurations JS ne deviennent
+  pas automatiquement la technologie de toute la façade.
+
+## Exécution et garanties
+
+`candidate_collection` fige les preuves avant toute visite : site, claim, agence,
+URL exacte, source, date, SHA et tâche parent. Les groupes de dix ont chacun
+200 GET, 600 secondes et 20 secondes par tâche au maximum. Un refus humain ou une
+exclusion de la référence est revérifié entre deux tâches. Les alias permanents
+prouvés sont dédupliqués ; aucune relation commerciale n'est inventée par une visite.
+
+L'orchestration reprend aussi les références candidates vérifiables laissées sans
+visite par les quotas des portfolios. Chaque sélection est figée dans le même
+type de manifeste, au plus 500 sites par sélection et dix par enfant. Les refus,
+preuves incomplètes, références ambiguës et sites déjà observés ou engagés restent
+hors de cette reprise. Les nouveaux WordPress sont contrôlés avant le prochain
+groupe de candidats ; les sources et budgets des enfants antérieurs sont conservés.
+
+```bash
+python3 -m wp_public_triage.candidate_collection --site-ids ID1 ID2 --create-only
+python3 -m wp_public_triage.candidate_collection --resume IDENTIFIANT
+python3 -m wp_public_triage.candidate_collection --resume IDENTIFIANT --report
+```
+
+`corpus_expansion` accepte les étapes `search`, `grow` et `business`. Un checkpoint
+`--stop-after-steps 1` permet d'intercaler les contrôles sans renouveler les quotas
+ou soumettre deux fois une recherche. Chaque enfant est rattaché transactionnellement
+avant réseau. Les enfants bornés restent terminaux ; une API indisponible, un
+résultat Standard en attente et une limite locale sont trois situations distinctes.
+
+Les **868 tests** passent dans les deux chemins prescrits (95,779 s / 95,732 s),
+avec revues indépendantes des nouveaux modules et tests de la file des nouveaux
+WordPress. Cette validation démontre les garde-fous logiciels ; les résultats
+terrain et la valeur commerciale restent mesurés pendant l'exécution réelle.
+
+Les observations et rapports sont disponibles dans le tableau local et les exports.
+Un besoin de réparation reste à confirmer humainement ; ni une page 404, ni un
+avertissement PHP ou un écart de contenu ne prouve un piratage.
+
+**Reprise du 26 novembre à 21:10 UTC :** le processus avait continué pendant
+l'interruption de la conversation ; aucun deuxième collecteur n'a été lancé.
+L'inventaire strict compte alors **55 sites / 77 URL**, dont trois nouveaux sites
+par rapport aux 52 précédents. L'audit des 17 observations associées reproduit les
+empreintes originales depuis les corps conservés. Sellerie Marti publie un CTA
+d'atelier vers `/prestations/` en 404, avec contact/devis et autre page prestations
+en 200 ; le Salon Agricole publie un bouton adjacent à l'édition de mars 2027
+vers une URL `salon-tarbes-2025` en 404. Flipped Health a un lien de mentions
+légales vide dans le consentement, sans libellé accessible observé : sa portée
+utilisateur reste faible ou incertaine, sans test du formulaire.
+
+L'export de 21:12:12 UTC contient **2 213 fiches, 1 020 candidats WordPress
+détectés**, soit 1 017 groupes canoniques et 218 nouvelles fiches WordPress
+canoniques par rapport à l'instantané de 15:38. Ces chiffres précèdent la
+correction des deux fiches touristiques ci-dessous ; ce sont des instantanés
+intermédiaires, pas le résultat final des vagues restantes. Le registre comporte
+466 appels / 0,0996 USD, dont une ancienne erreur de cadence déjà documentée,
+aucun appel actif à 21:13. Les 275 anciens appels, 213 anciennes configurations
+et cinq notes restent inchangés ; aucune erreur de clé étrangère n'est relevée.
+
+`business-selection-6` corrige deux résultats Vannes : les éditions `.es` et `.nl`
+de golfedumorbihan publient des fiches de campings sous `/fiche/`. Leur CMS est
+celui de l'éditeur touristique ; son nom et l'activité du camping ne forment pas
+une entreprise automatiquement qualifiée. L'exclusion vise seulement ces hôtes
+exacts et cette route observée, avec et sans `www`, sans extension aux autres
+sous-domaines, TLD ou pages. La vue réelle en lecture seule les reclasse sans
+effacer les observations, preuves CMS ou décisions humaines ; elle ne fabrique
+aucun site de camping de remplacement.
+
+Le rechargement propre de 21:17 UTC reprend les mêmes enfants et quotas après
+les 868 tests verts ; aucun POST n'est refait. Les exports suivants utilisent
+la sélection corrigée. L'ancien résultat 218 ci-dessus reste daté d'avant cette
+correction, sans réécrire rétroactivement l'instantané.
+
+**Instantané corrigé de 21:17:48 UTC :** 2 211 fiches, 1 022 candidats WordPress
+détectés, soit 1 019 groupes canoniques ; **220 nouvelles fiches WordPress
+canoniques** et six fiches connues nouvellement détectées dans l'état courant.
+Les dernières visites ont aussi qualifié quatre fiches pendant l'intervalle ;
+la correction des deux profils explique le retrait de deux fiches du corpus.
+La comparaison porte sur les CMS courants de deux instantanés, sans dater la
+première preuve historique. Le CSV opérationnel est
+`data/exports/research-20261126-live/wordpress-nouvelles-fiches.csv` ; les sources,
+dates et anciennes observations restent accessibles. Les 55 dossiers stricts
+restent distincts de ces nouveaux sites. Les autres vagues continuent.
+
+Le job opérationnel prévoit aussi un export complet automatique après toutes
+ses étapes, vers `data/exports/research-20261126-final/`, avec CSV des nouvelles
+fiches et des fiches connues requalifiées. Les rapports d'anomalies et de revue
+restent republiés aux checkpoints ; cet export final n'est annoncé disponible
+qu'après son exécution effective.
+
+## Vérifications prioritaires
+
+Le rapport local `/reports/repairs` présente les mêmes dossiers stricts, dans un
+ordre de revue : erreur serveur ou d'exécution ; contact/devis/réservation/commande
+ou prestation manquante ; autres pages manquantes. Les URL et libellés publiés
+servent à décrire le contexte d'une page, jamais à affirmer qu'une transaction
+ou un formulaire est bloqué. Les rôles d'agence et client restent distincts.
+
+`repair_reporting` ajoute une présentation sans modifier les faits sources,
+conserve le JSON complet, exporte une ligne CSV par site canonique et un second
+CSV par observation. Le HTML n'exécute aucun script ou contenu collecté. Les
+dates, preuves WordPress, sources des liens et variantes d'URL restent accessibles.
+
+```bash
+python3 -m wp_public_triage.repair_reporting --db data/triage.sqlite3
+python3 -m wp_public_triage.repair_reporting --input data/exports/anomalies/anomalies.json --output data/exports/repairs-snapshot
+```
+
+La première commande utilise une transaction SQLite en lecture seule et peut
+extraire un contexte de maintenance déclaré. Une réponse 503 n'est dépriorisée
+que si son corps conservé, sa date, son URL et son SHA concordent avec le constat,
+et si un message de maintenance visible est établi hors citation/tutoriel. Tous
+les signaux du site doivent correspondre ; une autre erreur conserve sa priorité.
+`Retry-After` non capturé reste inconnu. La durée et le caractère prévu ne sont pas
+déduits. L'import JSON seul n'ouvre pas la base et n'invente pas ce contexte.
+
+**Constats réels intermédiaires :** Le Regardeur publie un bouton de réservation,
+un contact et trois liens de chambres conduisant à quatre URL 404 ; Château
+Martinay publie un lien de renseignements/devis 404 avec une page contact 200.
+Connect Elec distingue un lien de pied de page destiné au mobile 404 et une page
+contact 200. Corral déclare une maintenance sous HTTP 503 et reste à recontrôler.
+LeThiers expose toujours les avertissements PHP de son lecteur. Ces constats
+ne mesurent ni l'impact commercial ni l'exhaustivité des parcours. Théâtre de
+Bulle répond maintenant 200 sur les cinq URL recontrôlées : l'ancien 500 reste
+historique et ne doit pas être présenté comme une panne actuellement reproduite.
+
+**Recontrôle réel de Corral :** un seul GET différé de plus d'une heure reçoit
+HTTP 200 le 26 novembre à 17:55:06 UTC (observation 10456, SHA original conservé).
+Le constat 503 de 16:54:54 reste archivé ; Corral sort du rapport d'anomalies
+actuelles, qui passe de 53 à 52 dossiers au checkpoint 17:55:24. Cette réponse
+200 ne certifie pas les interactions ou l'ensemble du site.
+
+## Réduction de l'attente Standard
+
+Le pré-envoi borné `submit_plan_searches` de `corpus_expansion` réutilise
+`submit_standard_queries` et le registre partagé. Il prépare les seuls enfants
+`search` et `business` du plan, valide leurs vrais payloads avant réseau et ne
+lance ni polling, ni récupération, ni collecte de pages. Le parcours normal lit
+ensuite les mêmes tâches fournisseur, sans nouvelle soumission payante. Le temps
+de pré-envoi est imputé aux enfants existants ; leurs plafonds ne sont pas relevés.
+Une soumission incertaine empêche tout nouveau pré-envoi automatique. La garde
+conserve aussi une marge d'appels pour récupérer les tâches déjà payées.
+
+Les bornes couvrent un lot entier : tous ses POST restants et les lectures sont
+vérifiés avant paiement ; aucun préfixe payant n'est créé si la borne de soumissions
+ou le budget est insuffisant. Un lot déjà partiellement engagé par une interruption
+passe avant un nouvel engagement. La cadence User Data est contrôlée sur 60 secondes
+avant toute nouvelle réservation ; un compte en cache ne consomme aucun nouvel
+appel. Le [constat 40202 et son amendement gratuit précis](DISCOVERY_SOURCES.md)
+restent distincts d'une panne API ou d'une répétition de POST.
+
+Ce choix local permet de faire traiter les recherches pendant les contrôles
+publics. Il ne crée pas de travailleur parallèle ni de second écrivain SQLite ;
+le verrou normal du collecteur reste requis. Les tests de reprise démontrent le
+protocole logiciel ; le gain de temps terrain est mesuré séparément.
+
+## Résultats intermédiaires et choix de continuation
+
+La première famille Amiens/Arras/Dunkerque et son approfondissement gratuit ont
+apporté **34 nouveaux sites WordPress canoniques** : 18 par la recherche, 16 par
+la croissance, pour 0,0018 USD d'API. Leurs preuves clientes sont datées du 26
+novembre ; les anciennes observations réutilisées conservent leur date. Les
+nouvelles références viennent de deux sources seulement, Alexeo (31) et Snazzy
+(3). Les 17 groupes d'activité de travail étayés par leurs contextes ne sont
+pas des implantations déduites des villes recherchées.
+
+Les deux premières cellules par métier montrent un rendement plus faible :
+quatre sites propres étayés, un WordPress (Canima, implantation déclarée en Savoie),
+aucun camping WordPress prouvé. Les profils d'annuaires restent distincts de
+l'entreprise et de son propre site. `business-selection-5` retire cinq routes
+de catalogue prouvées de cette sélection automatique sans effacer leurs données.
+`agency-selection-3` évite aussi les routes démontrées de Codeur, Les Bons
+Freelances et JeSuisNumerique ; une revue acceptée ne protège que sa relation et
+ses URL précises, sans autoriser de nouveaux projets. Les imports explicites et
+les autres provenances admissibles restent distincts.
+
+Les trois sondes PHP supplémentaires Standard ordinaires ont coûté 0,0018 USD,
+pour **zéro nouveau cas de dépannage**. Les 30 résultats donnent surtout aide,
+forums et errata ; aucun incident PHP/5xx n'est constaté. France/fr décrit le
+ciblage demandé, sans prouver une implantation. Cette piste n'est pas prolongée.
+
+Les corrections `references-16/17/18` écartent aussi les citations locales
+Yoast/critères d'un label, les badges de mesure EcoIndex/WebsiteCarbon et les
+liens de navigation Waze. Les sites clients réellement publiés restent conservés.
+La réanalyse réelle ajoute des appréciations automatiques, sans GET ni changement
+des bruts, dates, anciens appels, configurations ou décisions humaines.
+
+**Choix local de continuation :** privilégier les agences et leurs références
+encore non visitées. Six vagues supplémentaires finies A–F regroupent 76 recherches
+d'agences, en complément des 12 initiales, six cellules métier et trois sondes.
+Les 97 nouvelles soumissions normales à 600 microUSD portent le registre
+conservateur à **0,0996 USD** le 26 novembre à 19:08 UTC ; 0,0004 USD restent,
+insuffisants pour une autre recherche. Les réponses déjà payées sont ensuite
+récupérées, dédupliquées, qualifiées et contrôlées dans les mêmes bornes. Le
+fournisseur répond ; ce plafond financier n'est pas présenté comme une panne API.
+La qualification de ces vagues reste en cours, sans jalon final annoncé ici.
+
+## Pilote réel : site officiel publié dans une fiche
+
+`public_business_links` réutilise les pages déjà collectées, avec un manifeste
+idempotent source/URL exacte/date/SHA/contexte d'activité et ville. Une désignation
+visible de site ne prouve pas sa propriété juridique ; le CMS et l'identité de
+destination sont observés séparément. Aucun fournisseur ni faux appel API n'est
+créé. Les enfants métier gardent leur configuration et leurs limites ; une
+recherche Standard n'adopte jamais cet import comme une ancienne recherche payée.
+
+Le pilote fige **trois sources, trois destinations, un saut externe, 30 GET et
+120 secondes au total**. Les qualifications internes sont bornées, les liens
+`nofollow`/cachés/ambigus sont exclus. Les derniers rejets humains applicables
+au profil source et au site cible sont relus avant et pendant les requêtes,
+y compris après la cadence locale. Les alias servent à la déduplication et au
+respect des refus ; ils n'autorisent aucun passage HTTPS vers HTTP. Une preuve
+expirée reste consultable comme historique et n'autorise aucun nouveau GET.
+
+```bash
+python3 -m wp_public_triage.public_business_links --db data/triage.sqlite3 --sources 10122 10723 10727 --create-only
+python3 -m wp_public_triage.public_business_links --db data/triage.sqlite3 --resume IDENTIFIANT
+```
+
+**Exécution réelle du 26 novembre, 19:02 UTC :** les deux enfants terminent en
+12,43 secondes actives, huit tentatives GET, **zéro appel API**. Flaveurs du Sud
+répond 200 sur l'entrée et le contact, avec preuve WordPress indépendante. Le
+site publié de Zoizo répond 404 sans CMS établi : il reste hors compteur WP.
+Le camping répond 200 sans marqueur CMS suffisant ; cela ne démontre pas un
+CMS autre que WordPress. Aucun formulaire n'a été soumis ; identité, implantation
+et fonctionnement complet ne sont pas certifiés par ces réponses.
+
+## Continuation du 29 novembre
+
+**Demande utilisateur :** continuer à creuser et enrichir, avec les limites de
+consommation désormais configurées directement dans le compte du scraper.
+Le processus n'était plus actif ; l'état SQLite `running` du 26 novembre ne
+constituait pas une preuve d'exécution. La reprise conserve les mêmes enfants,
+leurs observations, tentatives et temps déjà imputés. Un ancien enfant arrêté
+brutalement peut atteindre sa borne de temps à la récupération : ce n'est pas
+une panne du fournisseur et son quota n'est pas remis à zéro.
+
+**Point de départ vérifié à 13:24 UTC :** 2 378 fiches, 1 130 candidats WordPress
+détectés, soit 1 127 groupes canoniques. Par rapport à l'instantané du 26 novembre
+à 15:38 : 328 nouveaux sites WordPress canoniques, six fiches existantes avec une
+nouvelle détection courante et six sorties de la sélection courante. Ce sont des
+comparaisons d'instantanés ; elles ne datent pas une première utilisation du CMS.
+
+**Instruction financière appliquée :** le contrôle gratuit de compte 475 reçoit
+`cost_limits.day.total = 0.2`. Le mode `provider_account` est activé explicitement
+avec motif propriétaire, date, identifiant de contrôle et SHA du résultat expurgé.
+Une réponse de compte seule n'active jamais ce mode. `Store.api_budget_status`
+vérifie la concordance de cette preuve ; `check_api_cost` et le pré-envoi Standard
+utilisent ce mode sans modifier les anciens lots. Le fournisseur reste responsable
+du cumul, du fuseau horaire et du refus de quota du compte ; on ne calcule pas
+un faux reliquat quotidien depuis le seul registre local. Les coûts estimés et
+retournés, soumissions incertaines, refus et bornes d'appels restent conservés.
+Une base sans amendement garde le plafond global historique de 0,10 USD.
+
+La [documentation User Data](https://docs.dataforseo.com/v3/appendix/user_data/)
+décrit les limites financières du compte par période. Aucun réglage du compte,
+paiement ou renouvellement n'a été effectué. Les **874 tests** passent dans les
+deux chemins prescrits (101,762 s / 102,346 s), dont six nouvelles régressions :
+activation explicite, preuve absente/invalide, intégrité après réouverture,
+pré-envoi complet au-delà de l'ancien plafond, refus sans répétition de POST et
+conservation des bornes techniques. Le registre conservateur passe à 0,1014 USD,
+dont 0,0046 de réserves historiques ; ce cumul n'est pas la dépense quotidienne
+de tout le compte et n'est pas remis à zéro.
+
+**Récupération réellement terminée à 13:38 UTC :** 55 recherches régionales dans
+19 lots fournissent 523 résultats bruts. Le job opérationnel réutilise le lecteur
+Standard du projet, valide que toutes les requêtes sont déjà payées et conserve
+les mêmes identifiants fournisseur ; 74 appels de lecture, zéro coût ajouté,
+zéro GET de site. Les temps de lecture sont imputés aux enfants existants. Le
+contrôle était utile car [Tasks Ready](https://docs.dataforseo.com/v3/serp/google/organic/tasks_ready/)
+ne liste que les tâches non récupérées des trois derniers jours. Les trois tâches
+nouvelles Antibes/Cannes/Grasse sont distinctes ; une ancienne tâche Vienne hors
+de cette campagne reste non récupérée dans son lot déjà borné, sans quota réalloué.
+Les résultats moteurs ne sont ni des clients dédupliqués, ni des preuves WordPress.
+La disparition de cette liste ne signifie pas disparition immédiate du résultat :
+le [GET par identifiant](https://docs.dataforseo.com/v3/serp/google/organic/task_get/advanced/)
+reste documenté pendant 30 jours. Ce recours direct n'a pas été exécuté pour le
+lot Vienne déjà borné et ne justifie ni nouveau POST ni remise à zéro de son quota.
+
+**Nouvelles recherches réelles :** Antibes, Cannes et Grasse n'étaient présentes
+dans aucune requête d'agence conservée. Le plan `ae679e7ef572` est constitué d'une
+recherche et d'un approfondissement, trois POST confirmés pour 0,0018 USD. Il
+reste dans la même base, avec les contrôles des nouveaux WordPress ; aucun envoi
+commercial ou test actif de sécurité n'est ajouté.
+
+**Ordre de reprise corrigé, choix local réversible :** la péremption des constats
+de plus de 48 heures aurait placé des centaines d'anciens contrôles devant les
+nouvelles régions. Huit campagnes de contrôle de sites déjà connus au 29 novembre
+sont conservées en arrière-plan. Les références nouvelles et les contrôles des
+WordPress nouvellement détectés passent d'abord. Aucun manifeste n'est supprimé,
+et aucun refus ou quota n'est effacé pour accélérer la reprise.
+
+**Premiers recontrôles, 13:36 UTC :** quatre sites / sept URL présentent de nouveau
+un signal public : KingHome `/contact` en 500 avec `/contact/` en 200 ; Le Regardeur
+avec contact et trois chambres en 404 ; Sellerie Marti `/prestations/` en 404 avec
+contact en 200 ; Salon Agricole avec le lien d'événement 2025 en 404. Feel de Soi
+répond 200 sur les cinq pages contrôlées, y compris l'ancienne `/contact-2/` en 500.
+My Little Warung reste inconnu après échéance, sans réutiliser son ancien signal
+PHP comme constat actuel. Les 55 dossiers antérieurs restent historiques, sans
+déduction de réparation à partir de leur simple expiration.
+
+L'audit en lecture seule vérifie 18 corps dont les empreintes originales sont
+reproductibles, ainsi que dates, preuves WordPress et publications des sept liens.
+Les 474 anciens appels, 343 configurations et cinq notes du point de départ du
+29 novembre sont inchangés ; aucune erreur de clé étrangère n'est constatée.
+Le rapport local `/reports/repairs` est actualisé aux checkpoints. Les exports
+`research-20261129-live` comparent le corpus au début de cette reprise ; le job
+produira aussi `research-20261129-final` une fois toutes ses étapes terminées.
+La qualification et la collecte des références régionales restent en cours.
+
+**Premier lot régional terminé dans ses bornes, 13:50 UTC :** Colmar / Saint-Dié-
+des-Vosges / Épinal atteint sa limite de 300 GET, avec 456,4 secondes imputées,
+puis poursuit la campagne par les contrôles et l'approfondissement. Ce résultat
+local `limited` n'est pas une erreur API. L'export de 13:50:54 UTC contient
+**2 406 fiches, 1 141 candidats WordPress détectés** (1 138 groupes canoniques),
+dont **11 nouveaux sites WordPress canoniques depuis le début de cette reprise**.
+Leur CSV distinct conserve les sources et dates. Drive Académie, France Élévateur
+et Urkind figurent parmi ces références ; aucun besoin de réparation n'est déduit
+de leur simple CMS ou d'un HTTP 200. Les contrôles de liens des nouveaux WP sont
+en cours avant la prochaine région.
+
+Une cinquième anomalie actuelle concerne le site de l'agence Hésite Pas : la
+page de ville publie « Voir le projet Domaine de Ribeaugoutte » vers
+`/portfolio/stormy-academy/`, qui répond 404. Les trois corps source/erreur/CMS ont
+leur empreinte originale reproduite. Il s'agit d'un lien de portfolio de l'agence,
+sans panne générale ni dossier client fabriqué ; le rapport compte maintenant
+quatre clients et une agence, huit URL. Les constats antérieurs restent datés.
+
+**Point d'analyse à 14:09 UTC :** l'approfondissement ajoute six nouveaux WP aux
+onze précédents, soit **17 sites canoniques nouveaux** depuis le début du jour.
+Le rejeu indépendant retrouve les 17 détections enregistrées ; 120 empreintes
+originales sont reproductibles. Sur ces nouvelles façades, 14 affichent une offre
+commerciale cohérente, une se présente comme une association médicale et deux
+demandent une vérification d'activité. Les 85 réponses de parcours conservées
+sont HTTP 200 sans signal des règles HTML ; formulaires, paiements et réservations
+ne sont pas testés. Aucun de ces 17 sites n'ajoute d'anomalie stricte à ce stade.
+
+Les deux propositions de revue portent sur Douce-et-Féline (boutique revendiquée
+en 2021, blog lingerie actuel) et OneSports (commerce/location ski revendiqués en
+2017, blog sports actuel). Sources, titres visibles, dates, SHA et locators sont
+conservés. L'offre et l'opérateur actuels restent à établir ; aucune cause de cet
+écart ni besoin de réparation n'est déduit. Le CSV `activite-a-verifier.csv`
+est une proposition de revue, sans décision humaine ni modification du corpus.
+Station Nature lie son « notre gîte » : deux sites WordPress distincts sont
+conservés, sans les transformer en deux acheteurs prouvés ou en alias techniques.
+
+Les 17 gains proviennent tous de la famille de recherches Colmar / Saint-Dié /
+Épinal : onze de la première passe et six de sa croissance. Douze sont revendiqués
+par Creayaya Design ; la concentration des sources reste visible. Ces villes
+sont les contextes de recherche, pas des implantations déduites des clients.
+Le CSV de 14:09 contient 2 420 fiches et 1 146 détections WP courantes : une
+nouvelle réponse d'A2 Consulting attend encore sa qualification à cet instant.
+Cette variation provisoire n'est pas annoncée comme une migration de CMS.
+
+**Correction de provenance appliquée à 14:25 UTC :** le lot Bretagne avait
+attribué le profil `naapo.net/user/treethemes` au site client d'un projet de
+WebFastnet. Trois présentations publient ce même profil ; leurs champs locaux
+`Client` et `Online` nomment un autre domaine. Le corps cible 404 possède de vrais
+marqueurs WordPress, mais ils ne justifient pas l'attribution du site à ce client.
+`references-19` conserve URL, contexte et revendication en état **ambigu**, avec
+preuve du décalage du champ `Online`. Il ne déduit ni démonstration, ni crédit
+de thème, ni fausse détection CMS. Les racines, autres routes et véritables CTA
+voisins restent admissibles ; le mot « template » n'est pas un critère d'exclusion.
+
+Le rejeu réel de 144 observations du lot conserve à l'identique les corps JSON,
+dates, échéances de conservation, anciens appels, configurations, revendications
+et revues humaines. Les analyses WordPress restent inchangées ; aucune visite ou
+observation nouvelle n'est créée. La fiche 2864 reste consultable comme ambiguë,
+avec son CMS WordPress, hors de la sélection cliente automatique. Le correctif
+est validé par **879 tests dans les deux chemins** (72,241 s / 72,407 s), dont cinq
+régressions nouvelles et une réanalyse intégrée avec revues humaines conservées.
+Le collecteur et le tableau sont rechargés avec les mêmes enfants et quotas.
+
+**Instantané corrigé à 14:27:40 UTC :** 2 491 fiches, 1 162 candidats WordPress
+détectés, soit 1 159 groupes canoniques et **32 nouveaux sites WordPress canoniques
+depuis le début du 29 novembre**. Le profil tiers est absent du CSV des nouveaux
+WordPress. Les deux propositions de vérification d'activité restent dans leur
+CSV distinct, sans décision humaine créée. Les nouveaux parcours sont en cours
+de contrôle ; le bilan de 85 HTTP 200 concernait uniquement le premier groupe de17.
+
+**Bruit des sources mesuré, sans faux clients ajoutés :** cinq pistes de profils
+ou annuaires (Alsaboost, Colmargo, Infolocale, LocalBiz, WP Community) n'ont produit
+aucune relation ni revendication cliente. Leurs onze réservations GET comprennent
+sept lectures robots et quatre pages reçues. Trois pistes n'ont aucun corps
+observable ; leur contenu ne peut pas être qualifié depuis le seul SERP. Ce
+constat ne justifie pas une réécriture générale du sélecteur : la priorité reste
+l'exploitation du stock régional déjà récupéré.
+
+## Dossiers de réparation prioritaires du 29 novembre
+
+**Priorité réaffirmée par le propriétaire :** produire des dossiers utiles à une
+activité de réparation WordPress. La collecte alimente cette qualification ; un
+total de sites WordPress sans défaut observé ne mesure pas le résultat commercial.
+La proposition de priorité doit conserver le constat daté, la source exacte du
+parcours, la portée possible du défaut, les alternatives observées et la prochaine
+vérification. Elle ne vaut ni accord du propriétaire du site, ni diagnostic interne.
+
+**Recontrôles terminés à 15:40 UTC :** les lots `ac0e59e9f57d` et `b584a898842c`
+conservent respectivement 50 observations sur dix sites et 26 sur six sites.
+Neuf sites sur dix de la première vague et trois de la seconde présentent de
+nouveau un signal strict. L'inventaire passe de sept à **19 sites**, dont 17 du
+canal client et deux agences ; ce n'est pas le nombre de missions commerciales
+confirmées. Les douze réadmissions sont des cas historiques recontrôlés, pas
+douze découvertes nouvelles. Les preuves et observations antérieures restent
+consultables avec leur date.
+
+| Dossier | Constat public du 29 novembre | Portée et alternative observées |
+| --- | --- | --- |
+| La Boucherie, franchise | « Notre concept » et ses variantes publiées répondent 500 à 15:34 UTC. | Une même destination de concept franchise ; contact et rappel répondent 200. La cause n'est pas établie. |
+| Families | Le lien « Inscription » mène à `/app#/home/register` ; le document `/app` répond 503 à 15:34 UTC. | Contact et services répondent 200. La vitrine est WordPress ; la technologie et la cause de l'erreur de l'application restent inconnues. |
+| Aumélec | Contact/devis et deux pages de services répondent 404 à 15:35 UTC. | Plusieurs destinations commerciales sont affectées ; l'accueil reste accessible. Aucun formulaire n'est soumis. |
+| My Little Warung | Commander répond 200 avec deux avertissements PHP distincts à 15:33 UTC. | Un diagnostic d'exécution ciblé est possible ; présence de ces messages ne démontre pas qu'une commande ne peut aboutir. |
+| Château Martinay | « Renseignements & Devis » répond 404 à 15:34 UTC. | Contact et services répondent 200 ; aucune panne générale de réservation n'est démontrée. |
+
+Le Regardeur, KingHome et Sellerie Marti gardent aussi leurs constats actuels du
+début de cette reprise. Les autres propositions sont classées selon le parcours
+affecté, avec les cas associatifs et d'établissement public distingués des
+entreprises privées. Une page 404 localisée ne devient pas une panne de tout le
+site. HTTP 200 signifie seulement qu'un document a été reçu : il ne vérifie pas
+le fonctionnement du formulaire, de la commande ou de la réservation.
+
+**Cas non réadmis :** les anciennes destinations de rendez-vous de Super Logis
+et de contact de Koesio ne sont pas retrouvées dans les publications fraîches
+contrôlées. Ces URL n'ont pas été sondées à l'aveugle. Chez M2S Soudure, les href
+`/index.html` et `/contact/index.html` sont encore présents dans le HTML d'un bloc
+« Retour à l'Accueil » / « Quote box », sans visibilité CSS vérifiée. Ces anciennes
+destinations ne sont pas revisitées parmi les cinq pages du contrôle. Ce cas reste
+**non recontrôlé**, sans conclusion de correction.
+Les autres pages consultées en 200 ne démontrent pas la réparation des anciennes
+URL. DTS répond 200 avec une déclaration de maintenance ; ce contenu est conservé
+séparément et ne devient pas une panne imprévue automatiquement qualifiée.
+
+Le bilan des 16 sites distingue donc douze défauts reproduits, deux anciennes
+destinations non retrouvées dans les sources contrôlées, un cas non recontrôlé et
+une maintenance déclarée. Il ne mélange pas ces quatre résultats dans un compteur
+d'anomalies actuelles.
+
+**Dossiers exportés à 15:49:03 UTC :** `data/exports/qualified-repairs/dossiers.json`
+contient **14 propositions de réparation** sur des sites affichant une activité
+commerciale et cinq revues séparées : deux agences, la Confrérie LE THIERS, le CHS
+de la Savoie et le Salon Agricole de Tarbes. Le besoin commercial et l'interlocuteur
+restent non confirmés. Le CSV des 14 propositions est `dossiers.csv` ; les cinq
+autres cas sont dans `revues-separees.csv`, dans ce même répertoire.
+
+`recontroles.json` et `recontroles.csv` y conservent le bilan distinct des 16 sites,
+y compris les résultats non réadmis ci-dessus. Les dossiers joignent les URL et
+leurs dates, sources de publication, preuves WordPress, empreintes, portée,
+alternatives observées et prochaine vérification. **82 corps conservés ont une
+empreinte concordante** lors de cette génération, sans GET, appel API, écriture
+en base, note ou décision humaine ajoutée. Ces exports sont des instantanés datés ;
+le rapport courant continue d'évoluer avec la collecte.
+
+**Piste de contenu à vérifier, distincte des erreurs de parcours :** Galaxi
+(`galaxi.fr`, fiche 3083) affiche toujours une offre de conseil en organisation et
+coaching de transformation ; le titre mentionne Paris, sans implantation juridique
+vérifiée. L'accueil et le contact contiennent un bloc de six titres et 55 liens
+internes sur les casinos, avec CSS inline de clipping et dimensions 1px. Trois
+articles liés répondent 200. Le rendu effectif du bloc, sa diffusion par les
+moteurs et l'intention éditoriale ne sont pas établis ; aucun piratage, perte SEO
+ou besoin commercial n'est déclaré confirmé.
+
+L'audit `data/jobs/galaxi-content-discrepancy-audit-20261129.json` vérifie sept
+corps et leurs empreintes : référence Hexagonaweb, deux accueils, contact et trois
+articles. L'export de 15:53:06 UTC est
+`data/exports/qualified-repairs/contenus-a-verifier.json`, accompagné du CSV du
+même nom, avec un seul cas et ses preuves. Cette proposition reste hors du
+compteur strict ; le triage automatique `no_signal` est conservé. La prochaine
+vérification porte sur l'intention de l'éditeur, avant tout diagnostic avec accès
+autorisé. Aucun contact ou test actif n'est envoyé, aucune règle générale n'est
+déduite de ce seul cas.
+
+Le choix local `priority_urls` de `create_path_check` donne la priorité aux URL
+d'intérêt uniquement lorsqu'elles sont effectivement republiées dans le périmètre
+autorisé et frais. Il conserve les exclusions, alias prouvés, refus, nombre de
+pages, durée et quotas existants. Les anciens lots sans cette option gardent leur
+comportement. Le collecteur reprend ensuite la découverte et le contrôle des
+nouveaux WordPress, sans deuxième collecteur ni nouvelle soumission API pour
+cette passe ciblée.
+
+**Validation logicielle : 883 tests verts dans les deux chemins prescrits**,
+67,992 s à la racine et 68,163 s depuis `wp_public_triage/`. Les journaux locaux
+sont `data/jobs/focused-paths-full-root-20261129.log` et
+`data/jobs/focused-paths-full-subdir-20261129.log`. Les régressions couvrent
+priorité et cap de pages, absence de GET d'URL non publiée, périmètre et exclusions,
+alias, refus récent et validation de la sélection. Cette suite vérifie les
+garde-fous logiciels ; elle ne démontre ni panne globale ni rentabilité.
+
+**Correction de provenance appliquée à 16:00:09 UTC :** la page de réalisations de
+Gradly Concept déclare explicitement dix modèles de démonstration représentant
+des entreprises fictives dans une section précise. `references-20` conserve ces
+dix relations et leurs preuves, mais les classe en `ambiguous`, avec relation
+`showcase_claim` et motif `explicit_fictional_demo`. Les quatre démonstrations
+déjà observées sous WordPress sortent des candidats clients automatiques ; leur
+détection CMS réelle reste conservée. Aucun domaine ni suffixe de domaine n'est
+exclu globalement. Les treize références hors de cette section gardent leur
+qualification : dix candidates, dont Bresse Couverture, une ambiguë et deux
+non résolues.
+
+Le rejeu indépendant de cette page est conservé dans
+`data/jobs/gradly-explicit-demo-refs20-replay-20261129.json`. La réextraction réelle
+du lot `cc2b0f54a662` porte sur 98 observations, sans réseau ni nouvelle
+observation. Les douze contrôles de conservation passent : pages brutes, dates,
+empreintes, anciennes revendications, appels API, configurations, notes et
+analyses WordPress/front sont préservés ; les démonstrations sont requalifiées
+et les vraies références restent présentes. Le résultat est dans
+`data/jobs/reference20-applied-20261129.json` ; aucune suppression de dix fiches
+n'est annoncée.
+
+Les six régressions supplémentaires et la suite complète portent la validation
+à **889 tests verts dans les deux chemins prescrits** (68,334 s / 68,598 s), dans
+`data/jobs/reference20-full-root-20261129.log` et
+`data/jobs/reference20-full-subdir-20261129.log`. Le collecteur est interrompu
+proprement pour ce changement puis relancé avec les mêmes enfants et quotas ;
+l'export corrigé reste à distinguer des instantanés antérieurs.

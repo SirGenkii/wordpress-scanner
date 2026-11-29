@@ -1,5 +1,13 @@
 # WP Public Triage — prototype v0
 
+Le [README racine](../README.md) décrit le projet actuel. La priorité est maintenant
+la découverte d'agences WordPress et de leurs références, puis la persistance du corpus :
+voir [cadrage](../docs/PROJECT.md), [audit vérifié](../docs/AUDIT.md) et
+[roadmap active](../ROADMAP.md). Les commandes ci-dessous décrivent uniquement les
+capacités historiques de la v0. Le nouveau paquet modulaire possède désormais un
+connecteur DataForSEO, une collecte bornée, SQLite, reprise, revue et exports. Son
+mode d'emploi et le résultat incomplet de l'essai réel figurent au README racine.
+
 Un petit outil Python pour préparer une liste de sites à examiner avant de proposer un dépannage WordPress. Il collecte des observations publiques, distingue une panne d'un indice de compromission et conserve les éléments qui justifient le classement.
 
 **Ce prototype produit des candidats à vérifier. Il ne confirme pas un piratage et ne certifie jamais qu'un site est sain.** Il ne mesure pas la rentabilité commerciale ni la précision réelle des détecteurs : celles-ci restent à mesurer sur un corpus contrôlé.
@@ -8,7 +16,10 @@ Un petit outil Python pour préparer une liste de sites à examiner avant de pro
 
 Prérequis : Python 3.10 ou supérieur. Aucun paquet externe, compte ou abonnement requis pour cette version.
 
-Décompresser l'archive, ouvrir un terminal dans son dossier, puis créer `targets.txt` avec une URL ou un domaine par ligne. Les lignes vides et celles commençant par `#` sont ignorées. Fournir l'URL exacte d'une page suspecte si elle est connue, et pas seulement la page d'accueil.
+Depuis la racine du dépôt, ouvrir un terminal dans `wp_public_triage/`, puis créer
+`targets.txt` avec une URL ou un domaine par ligne. Les lignes vides et celles commençant
+par `#` sont ignorées. Fournir l'URL exacte d'une page suspecte si elle est connue,
+et pas seulement la page d'accueil.
 
 Exemple de forme, avec des adresses fictives à remplacer :
 
@@ -29,7 +40,8 @@ Comparer aussi des profils HTTP simulés, sur une petite sélection :
 python3 wp_triage.py scan --input targets.txt --out results_profiles --limit 10 --compare-profiles
 ```
 
-Sur Windows, remplacer au besoin `python3` par `py -3`. Le fichier `examples/targets.txt` fourni ne contient que des commentaires afin de ne pas lancer de requêtes accidentelles.
+Les anciennes commandes v0 restent distinctes du nouveau parcours. Ce dernier nécessite
+Linux/Unix (`fork` et `fcntl`) ; ne pas appliquer les instructions v0 à sa compatibilité. Le fichier `examples/targets.txt` fourni ne contient que des commentaires afin de ne pas lancer de requêtes accidentelles.
 
 ### Découverte à partir de pages publiques
 
@@ -41,6 +53,12 @@ python3 wp_triage.py scan --input discovery/candidates.txt --out results --limit
 ```
 
 `discover` extrait des liens externes directs depuis les pages fournies. Ce n'est ni un moteur de recherche général, ni un explorateur récursif de portfolios. Une page sans liens HTML exploitables ne produira pas de candidats. La présence d'un lien ne prouve pas une relation client, et encore moins un contrat de maintenance en cours.
+
+La v0 réduit les liens candidats à la racine de l'hôte et ne conserve pas l'ancre ni
+le contexte d'attribution. Elle garde plusieurs pages sources par hôte dans un lot,
+mais le fichier `candidates.txt` transmis à `scan` ne transporte pas cette provenance.
+Ce chaînage ne constitue donc pas encore le corpus vérifiable demandé. `discover`
+ne filtre pas selon le CMS de l'agence et ne vérifie pas non plus son offre WordPress.
 
 ## Résultats
 
@@ -86,7 +104,13 @@ Le crawl est très restreint. Même une analyse terminée ne couvre qu'une petit
 
 Un résultat de moteur ou un ancien scan de réputation peut rester alarmant après nettoyage. Toujours revérifier l'URL vivante et la date du constat avant de contacter une entreprise. Un domaine expiré puis revendu n'est pas nécessairement l'ancien propriétaire à dépanner.
 
-Le programme respecte `robots.txt` de manière prudente et s'arrête en cas d'impossibilité d'interprétation fiable ou de refus. Il se limite aux requêtes GET et bloque les destinations réseau non publiques. Il ne tente ni connexion administrateur, ni exploitation, ni récupération de fichiers secrets. Ces limites font partie du périmètre de consultation publique de ce prototype.
+La v0 partage désormais le transport protégé du nouveau paquet. Le traitement de
+`robots.txt` bloque les refus, indisponibilités, HTML/challenges, réponses compressées
+ou tronquées et erreurs JSON/texte non interprétables. Le défaut relevé à l'audit initial
+sur les réponses HTTP 200 sans règles a été corrigé et couvert par des tests.
+Le programme se limite aux requêtes GET et bloque les destinations réseau non publiques.
+Il ne tente ni connexion administrateur, ni exploitation, ni récupération de fichiers secrets.
+Ces limites font partie du périmètre de consultation publique de ce prototype.
 
 Paramètres de la v0 : 50 cibles par défaut, maximum 200 par commande ; URL fournie et jusqu'à deux liens internes ; jusqu'à deux profils supplémentaires ; budget de 18 requêtes par cible incluant robots et redirections ; réponses limitées à 1 Mio. Le délai nominal est de 1,05 seconde entre deux départs de requêtes vers un même hôte au sein d'une analyse, augmenté si robots.txt demande davantage. Le délai socket de 10 secondes s'applique à une opération réseau, pas à la durée totale d'une analyse ni à la résolution DNS. Le programme n'est donc pas encore doté d'une échéance globale stricte contre les serveurs extrêmement lents. `discover` lit au plus 20 pages sources et produit au plus 50 candidats par défaut.
 
@@ -103,29 +127,41 @@ La collecte de données personnelles publiques et leur utilisation commerciale r
 
 ## Vérification du prototype
 
-Depuis le dossier du projet :
+Depuis `wp_public_triage/` :
 
 ```bash
-python3 -m unittest discover -s tests -v
+python3 -m unittest discover -s tests -t .. -v
 ```
 
-Validation de cette livraison : **24 tests réussis**. Les tests utilisent des réponses simulées et des contenus synthétiques. Ils vérifient des comportements du programme ; ils ne constituent pas une évaluation de sa précision sur des sites compromis réels.
+Validation exécutée pendant l'audit du 20 novembre 2026 sous Python 3.12.3 :
+**24 tests réussis**. Depuis la racine, utiliser
+`python3 -m unittest discover -s wp_public_triage/tests -v`.
+Ce nombre de 24 concerne la suite initiale. La suite complète de l'incrément modulaire
+a réussi le même jour, avec de nouveaux cas d'attribution, d'alias, de budgets, de reprise
+et d'export ; voir le [rapport de livraison](../docs/IMPLEMENTATION.md). Les tests utilisent des réponses simulées
+et des contenus synthétiques ; ils ne constituent pas une évaluation de la précision
+sur des sites compromis réels ou de la couverture des portfolios.
 
 Pour cette évaluation, constituer un petit corpus de cas autorisés et confirmés : pages avant/après nettoyage si disponibles, sites sains variés, pannes connues. Garder une partie des cas à l'écart du réglage des règles. Mesurer en priorité la part des alertes réellement pertinentes après revue humaine et le temps nécessaire par dossier.
 
 ## Sources et choix d'architecture
 
-Sources officielles consultées le 20 novembre 2026. Les prix et conditions de service peuvent évoluer ; les intégrations ci-dessous sont des pistes et ne sont pas implémentées.
+Références héritées de la documentation v0, sans nouvelle validation générale pendant
+cet audit. Les intégrations de réputation et de sécurité ci-dessous restent des pistes.
+Le connecteur de découverte DataForSEO est implémenté ; son accès au compte a réussi,
+mais la recherche réelle reste refusée et le parcours Web n'est pas encore validé.
+Pour la découverte, la [comparaison actualisée](../docs/DISCOVERY_SOURCES.md) précise
+les sources effectivement consultées, coûts, quotas et droits de conservation.
 
 - [WordPress — découverte de l'API REST](https://developer.wordpress.org/rest-api/using-the-rest-api/discovery/) : marqueurs annoncés par le site.
 - [WordPress — erreurs courantes](https://developer.wordpress.org/advanced-administration/wordpress/common-errors/) : une erreur critique ou de base de données possède de nombreuses causes ordinaires.
 - [Google — rapport de problèmes de sécurité](https://support.google.com/webmasters/answer/9044101?hl=en) : injections et comportements conditionnels ; certaines informations exigent l'accès du propriétaire à Search Console.
 - [Google — règles antispam](https://developers.google.com/search/docs/essentials/spam-policies) : contenu piraté, cloaking, abus de domaines expirés.
 - [Sucuri — limites du scanner distant](https://docs.sucuri.net/plugins/malware-scanning/) : le contenu malveillant peut rester invisible depuis les pages publiques.
-- [Google Web Risk — tarifs](https://cloud.google.com/web-risk/pricing) : l'offre Lookup seule affiche 100 000 appels mensuels gratuits, puis 0,50 USD par 1 000. La grille Lookup + Update est différente. Une intégration exige configuration et conditions Google Cloud appropriées.
+- [Google Web Risk — tarifs](https://cloud.google.com/web-risk/pricing) : vérifier la grille et les conditions avant une éventuelle intégration ; aucun tarif de réputation n'est retenu dans ce cadrage.
 - [Google Safe Browsing — documentation](https://developers.google.com/safe-browsing/reference) : usage non commercial ; Google renvoie les usages générateurs de revenus vers Web Risk.
 - [VirusTotal — API publique et premium](https://docs.virustotal.com/reference/public-vs-premium-api) : restrictions d'usage commercial de l'API publique.
-- [Brave Search API — conditions](https://api-dashboard.search.brave.com/terms-of-service) et [FAQ](https://brave.com/search/api/) : les droits de stockage des résultats nécessitent une offre appropriée ; ne pas supposer qu'un abonnement standard autorise une base permanente de prospects.
+- [Brave Search API — conditions](https://api-dashboard.search.brave.com/terms-of-service) et [FAQ](https://brave.com/search/api/) : droits de stockage spécifiques nécessaires ; détails dans la comparaison de découverte.
 - [Common Crawl — index d'URL](https://commoncrawl.org/url-index) : source de corpus historiques, avec un travail de traitement supplémentaire.
 - [urlscan — FAQ](https://docs.urlscan.io/pages/faq) : les scans sont des instantanés ; les paramètres de visibilité et droits d'intégration doivent être examinés.
 - [CNIL — prospection électronique](https://www.cnil.fr/fr/la-prospection-commerciale-par-courrier-electronique-sms-mms-et-automate-dappel).
