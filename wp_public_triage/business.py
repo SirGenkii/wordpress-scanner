@@ -22,7 +22,7 @@ from .storage import BudgetExceeded, HARD_MAX_API_CALLS, dumps, now, site_key
 
 BUSINESS_LIMITS = {"max_businesses": 10, "max_business_pages": 3, "max_gets": 100,
                    "max_seconds": 600, "task_seconds": 30}
-SELECTOR_VERSION = "business-selection-6"
+SELECTOR_VERSION = "business-selection-7"
 _DIRECTORIES = {"pagesjaunes.fr", "yelp.fr", "yelp.com", "tripadvisor.fr", "tripadvisor.com",
                 "starofservice.com", "travaux.com", "trustup.fr", "hoodspot.fr", "118000.fr",
                 "118712.fr", "societe.com", "pappers.fr", "malt.fr", "habitatpresto.com",
@@ -45,6 +45,21 @@ _DIRECTORY_ROUTES = {"annecy-ville.fr": "/pro/", "acteurs-du-nord-isere.fr": "/s
 _TOURISM_PROFILE_HOSTS = {"golfedumorbihan.es", "golfedumorbihan.nl"}
 _PLATFORM_ROUTES = {"animaute.fr": "/gardiens-animaux-", "mykookie.pet": "/hotel-pension/",
                     "cozycozy.com": "/fr/camping-"}
+# Additional intermediary namespaces observed in the paid H search results.
+# These rules require the exact publisher host (after removing www), unlike
+# the older domain-wide policies above. Other routes, language editions and
+# subdomains remain unclassified; neither a client's name nor its CMS is used.
+_OBSERVED_PLATFORM_ROUTES = {"airbnb.fr": "/rooms/"}
+_OBSERVED_DIRECTORY_ROUTES = {
+    "mapquest.com": ("/fr/hauts-de-france/", "/fr/nord/", "/fr/pays-de-la-loire/"),
+    "annuaire.lavoixdunord.fr": "/annuaire/",
+    "lesentreprisesdupaysage.fr": "/localiser-un-paysagiste/",
+    "ille-et-vilaine-tourisme.bzh": "/sejourner/hebergements/campings-saint-malo/",
+    "tourismebretagne.com": "/preparer-mon-sejour/ou-dormir/tous-les-hebergements/",
+}
+_OBSERVED_DIRECTORY_PATTERNS = {
+    "toocamp.com": re.compile(r"^/france/camping-[^/]+-v[0-9]+\.html$"),
+}
 _EDITORIAL_PUBLISHERS = {"wikipedia.org", "ledauphine.com", "fest.fr", "leticketlyonnais.fr", "jds.fr"}
 _SUPPORT_PATH = re.compile(r"(?:^|/)(?:knowledgebase|knowledge-base|kb|wordpress-kennisbank|stati-wordpress)(?:/|$)|(?:^|/)(?:fix-error-|kak-ispravit-|het-oplossen-van-|how-to-(?:fix|resolve|repair|solve)-)", re.I)
 _SUPPORT_TITLE = re.compile(r"^\s*(?:حل\s+مشکل|как\s+исправить|het\s+oplossen\s+van)\b|\bhow\s+to\s+(?:fix|resolve|repair|solve)\b", re.I)
@@ -99,11 +114,17 @@ def business_selection(item):
     host = (parsed.hostname or "").lower().removeprefix("www.")
     if any(host == domain or host.endswith("." + domain) for domain in _SOCIAL):
         return "platform_candidate"
+    if host in _OBSERVED_PLATFORM_ROUTES and _publisher_route(host, parsed.path, _OBSERVED_PLATFORM_ROUTES):
+        return "platform_candidate"
     if _publisher_route(host, parsed.path, _PLATFORM_ROUTES):
         return "platform_candidate"
     if any(host == domain or host.endswith("." + domain) for domain in _DIRECTORIES):
         return "directory_candidate"
     if _publisher_route(host, parsed.path, _DIRECTORY_ROUTES):
+        return "directory_candidate"
+    if host in _OBSERVED_DIRECTORY_ROUTES and _publisher_route(host, parsed.path, _OBSERVED_DIRECTORY_ROUTES):
+        return "directory_candidate"
+    if host in _OBSERVED_DIRECTORY_PATTERNS and _OBSERVED_DIRECTORY_PATTERNS[host].fullmatch(parsed.path):
         return "directory_candidate"
     if host in _TOURISM_PROFILE_HOSTS and (parsed.path == "/fiche" or parsed.path.startswith("/fiche/")):
         return "directory_candidate"

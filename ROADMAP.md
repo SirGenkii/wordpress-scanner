@@ -512,3 +512,199 @@ observations sans réseau conserve anciens appels, configurations, notes,
 revendications, corps, dates et analyses. Douze contrôles de conservation et
 **889 tests dans les deux chemins** passent (68,334 s / 68,598 s). La collecte
 reprend les mêmes enfants et quotas ; [preuve et périmètre](docs/SMART_PROSPECTING.md#dossiers-de-réparation-prioritaires-du-29-novembre).
+
+**Nouvelle grande vague préparée à 19:07 UTC :** le propriétaire demande une
+collecte et une analyse plus larges, et annonce qu'il contactera lui-même six
+sites. Trois plans totalisent **78 nouvelles recherches dédupliquées** : 54 villes
+d'agences et 24 cellules métier/ville, réparties entre Nord/Normandie/Centre,
+Ouest/Sud-Ouest et Méditerranée/Provence/Alpes. Les 25 recherches antérieures déjà
+payées restent conservées. La préparation réelle et son deuxième passage
+idempotent n'effectuent aucun appel API ; 78 requêtes préparées ne signifient
+pas 78 soumissions effectuées. Le nominal de 0,0468 USD reste une estimation dans
+le mode de budget fournisseur autorisé.
+
+Le collecteur alterne deux enfants de qualification/contrôle avec une étape
+d'expansion et fait tourner les plans actifs, sans changer leur ordre interne,
+leurs limites ou l'ordre historique des plans sans cet amendement. Les urgences
+restent prioritaires. **904 tests dans les deux chemins** passent (72,086 s /
+72,672 s). Au checkpoint de **19:08:48 UTC**, 18 soumissions de H1 sont confirmées
+pour 0,0108 USD supplémentaires, sans résultat encore récupéré. La pause du
+pré-envoi après 18 soumissions est une borne locale, pas une panne API.
+`progress.json`, `scope.json` et le CSV des 78 recherches prévues sont disponibles
+dans `data/exports/large-wave-20261129-live/`. L'export final reste prévu après
+toutes les étapes ; [plans, preuves et méthode de comparaison](docs/SMART_PROSPECTING.md#grande-vague-de-collecte-et-danalyse-du-29-novembre).
+
+**Réception vérifiée à 19:19:48 UTC :** 24 requêtes sur 78 sont soumises et trois
+recherches H1 récupérées donnent 29 résultats moteurs bruts, pour 0,0144 USD
+supplémentaires confirmés. Les 24 observations de sources conservées, cache
+éventuellement réutilisé avec sa date d'origine, ne constituent pas 24 nouveaux
+sites clients WordPress. Le contrôle de démarrage conserve anciens appels,
+configurations et données humaines, sans erreur de clé étrangère ; le collecteur
+continue la première étape H1 et la qualification.
+
+L'analyse structurelle du cache de 19:16 UTC couvre aussi 310 racines WordPress
+admissibles et leurs empreintes concordantes, parmi 538 dernières racines
+considérées. Galaxi reste le seul bloc comparable retrouvé ; aucune nouvelle
+piste de ce type n'est ajoutée. Ce contrôle HTML ne démontre pas l'absence de
+contenus à nettoyer et n'effectue aucun nouveau GET, changement de base ou revue
+humaine ; [couverture, limites et audit](docs/SMART_PROSPECTING.md#grande-vague-de-collecte-et-danalyse-du-29-novembre).
+
+**Reprise de 21:16 UTC :** aucun nouveau dossier strict depuis le gel de départ ;
+le rapport reste à **23 sites / 35 URL**. Les 357 pages de parcours de 73 sites
+comprennent 349 états sans signal et huit indéterminés. Les réponses 503 Coolpac
+ENR et 404 Lovable restent hors compteur faute de preuve WP. L'export de 21:19 UTC
+compte 66 nouvelles fiches WP canoniques, incluant aussi les vagues antérieures ;
+ce ne sont pas 66 besoins de réparation.
+
+À **21:28:45 UTC**, les **78 recherches H sont récupérées**, avec 733 résultats
+moteurs bruts. Les 69 dernières requêtes déjà payées sont lues par 108 appels API
+gratuits, sans nouveau POST, visite de site ou observation ; registre historique
+conservé à 0,1482 USD. La qualification des sources et des clients reste en cours.
+
+La campagne existante `c84f1ac9fc05` passe au premier plan pour contrôler les
+parcours de 100 sites en dix groupes : aucune nouvelle campagne ni quota créé,
+compteurs et alternance 2:1 conservés. La sélection s'appuie sur une provenance
+active, l'absence de recoupement avec les dossiers actuels et les parcours connus,
+sans garantie de rendement. Le collecteur reprend à 21:29 UTC son approfondissement
+H3 puis ces contrôles en alternance ; les 100 sites ne sont pas déclarés déjà
+contrôlés. [Audits, limites et preuves](docs/SMART_PROSPECTING.md#grande-vague-de-collecte-et-danalyse-du-29-novembre).
+
+**Suivi local et agents, implémentation du 30 novembre :** `/monitor` complète le
+tableau existant avec l'état du plan, la présence du travailleur, l'activité
+récente, les recherches récupérées, les contrôles, les files et les anomalies.
+La présence non confirmée reste inconnue ; un checkpoint ancien ou un enfant
+`paused` ne signifie pas à lui seul que le collecteur est arrêté. Les recherches
+reçues et la fin de toutes les visites et analyses restent distinguées.
+
+Les vues structurées et la CLI `agent_watch` fournissent une liste paginée des
+dossiers courants, des résumés récents avec curseur et les preuves d'une observation
+sur demande. La veille Python est bornée et rend un seul résultat utile ; elle
+n'appelle aucun modèle et évite d'envoyer les gros journaux ou le corpus complet
+à chaque contrôle. Un curseur mémorise la présentation, pas une revue humaine.
+Ces consultations restent en lecture seule, sans API fournisseur, collecte ou
+modification de décision. Elles n'envoient pas de notification dans le chat et
+ne démarrent pas un agent LLM autonome ; [mode d'emploi](docs/MONITORING.md).
+
+**Validation logicielle vérifiée :** 46 tests ciblés passent en 4,802 s et les
+950 tests complets passent à la racine et depuis `wp_public_triage/` (92,972 s /
+93,123 s). Les journaux sont `data/jobs/monitor-integration-targeted-20261130.log`,
+`data/jobs/monitor-full-root-20261130.log` et
+`data/jobs/monitor-full-subdir-20261130.log`. Vérification navigateur effectuée à
+320, 390 et 1 280 pixels sans débordement ni erreur console ; navigation vers les
+rapports, preuve datée, copie des commandes et file dépliable vérifiées. Les états
+terminaux et incertains ont été vérifiés sur des données synthétiques côté
+navigateur. Le collecteur réel a repris le même plan avec son identité de
+processus et sa phase ; sa progression a été observée après la reprise. La CLI
+réelle a rendu cinq dossiers en 2 661 octets, un résumé inchangé en 244 octets et
+une attente expirée explicitement distincte d'une fin de collecte. Captures
+locales : `data/jobs/monitor-desktop-20261130.png`,
+`data/jobs/monitor-mobile-20261130.png` et
+`data/jobs/monitor-evidence-mobile-20261130.png`.
+
+**Rendement et optimisation, 30 novembre :** à la demande d'estimation et
+d'amélioration du ciblage, un audit en lecture seule distingue les nouvelles
+références H des anciennes vagues. Les références H comprennent 106 sites avec
+preuve WordPress, dont 82 nouveaux depuis le gel de départ, sans dossier strict
+encore attribuable à ces références au relevé. Trois dossiers courants relèvent
+du contrôle ciblé de 100 sites connus. La prévision H est de 12 à 24 heures
+supplémentaires, avec faible confiance ; le plan complet continue d'ajouter du
+travail. [Mesures et limites](docs/SMART_PROSPECTING.md#rendement-et-ordre-de-travail--audit-du-30-novembre).
+
+Trois ajustements réutilisent les parcours existants : priorité explicite à un
+échantillon métier dont les recherches sont déjà récupérées, sélection
+`business-selection-7` écartant 13 profils intermédiaires supplémentaires sur les
+215 résultats métier H, et filtre des ressources statiques publiées dans les
+liens internes des agences. Les URL exactes et provenances restent conservées,
+les anciens constats et décisions humaines ne sont pas remplacés. Les étapes,
+dépendances, identifiants, registres et plafonds des enfants restent inchangés.
+
+**Validation et activation :** 30 tests de priorité/expansion, 53 tests de
+ressources/pipeline/growth et 38 tests business passent. Les **968 tests complets
+passent dans les deux chemins** (79,649 s / 80,213 s), journaux
+`data/jobs/relevance-full-root-20261130.log` et
+`data/jobs/relevance-full-subdir-20261130.log`. L'amendement des trois pilotes
+Valenciennes, Saint-Malo et Thonon est idempotent et vérifie par empreintes la
+conservation des configurations, tâches, positions d'observations, registres
+API/HTTP et données humaines. Il n'effectue aucun appel fournisseur ni GET.
+L'audit est `data/jobs/relevance-optimization-20261130.json` ; le registre conserve
+797 appels et 0,1482 USD historiques. Le collecteur reprend le même plan à
+00:12 UTC ; le suivi local confirme son identité et sa phase actives. Les
+résultats comparatifs des pilotes et le gain de durée restent à mesurer.
+
+**Console privée VPS, demande du 30 novembre :** implémentation de la gestion
+web des campagnes, revérifications, tâches persistantes, exports agents, clés et
+limites. La page principale sépare six dossiers PHP/5xx et 22 cas de 404 mineures ;
+les revues de redirection/contenu et la maintenance restent distinctes. Les
+propositions automatiques n'entraînent aucun contact. Le détecteur prudent de
+source PHP utilise `front-8` ; aucun nouveau cas réel de source PHP n'est annoncé.
+
+Le serveur HTTP et le worker sont des processus séparés. La collecte garde un
+seul exécuteur et ses enfants/compteurs à la reprise ; le plan historique est
+repris par `research_runner`. Les requêtes de création sont idempotentes et les
+pauses sont coopératives au prochain checkpoint. Les exports demeurent possibles
+pendant une pause de collecte ; JSONL/CSV, liens, dates, décisions et empreintes
+se transmettent localement aux agents, avec pages et captures disponibles sur
+option. Sources PHP sensibles, coffre, clés et réponses de compte sont exclus.
+
+Les identifiants sont chiffrés dans un coffre ; la clé maître runtime reste
+séparée de la base. L'UI remplace/désactive un accès sans réafficher sa valeur.
+Les limites journalières UTC sont auditées et les dépenses/réservations restent
+conservées. Une limite quotidienne atteinte met la tâche en attente ; les
+plafonds historiques/fournisseur ne sont pas effacés. Les nouveaux quotas API
+des campagnes gérées portent sur leurs enfants, sans réinitialiser le registre.
+
+**Validation :** 1 082 tests complets passent depuis la racine et le sous-dossier
+(82,125 s / 82,424 s). Journaux `data/jobs/console-full-root-20261130.log` et
+`data/jobs/console-full-subdir-20261130.log`. 92 tests de la pile web dans l'image
+passent aussi. Le test du conteneur non root vérifie 401 anonyme, UI authentifiée,
+CSRF, coffre, file, limites et archive conservés après redémarrage, avec zéro
+appel fournisseur (`data/jobs/docker-console-smoke-20261130.json`). Les formulaires
+réels ont été testés sur une base isolée, sans mutation de production
+(`data/jobs/console-real-ui-fixture-qa-20261130.json`).
+
+Un premier export réel complet pèse 166 971 717 octets pour 432 373 lignes
+structurées. Ses 33 fichiers ont été vérifiés par empreinte et par absence des
+identifiants DataForSEO : `data/jobs/full-agent-export-qa-20261130.json`. L'index
+de conservation évite le scan de la table de 6,2 Go à chaque ouverture écrivain
+(création 9,196 s, réouverture 0,0009 s au relevé). Les analyses et rapports client
+ne chargent plus tous les HTML en mémoire ; 78 tests ciblés vérifient la lecture
+d'une seule page manquante et la conservation des résultats.
+
+Le relais local vers la console et son worker est effectif à 01:11 UTC : accès
+DataForSEO conservé dans le coffre, même plan et exclusions opérationnelles
+conservés, traitement réellement actif. Le paquet Docker/Coolify et les outils
+de sauvegarde/restauration sont prêts ; [guide de déploiement](docs/DEPLOYMENT.md).
+**Déploiement distant encore en attente de la cible et du domaine du propriétaire.**
+
+**Unification de l'interface, demande suivante du 30 novembre :** les vues
+console, corpus et suivi utilisent un menu et des fondations visuelles communs
+(`workspace.js` / `workspace.css`). Les liens vers les incidents, campagnes,
+exports et paramètres sont identiques ; le corpus conserve filtres, listes,
+notes et fiches. Le suivi explique les parcours publics bornés et la mise en
+file alternée des nouvelles campagnes. Les anciens rapports restent des pièces
+exportables, sans servir de navigation principale concurrente.
+
+La liste du corpus utilise `/api/state?view=compact` ; fiches, anciens appels
+complets et CSV conservent leur contrat. Sur 4 748 sites, la réponse réelle passe
+de 362 525 316 à 4 506 363 octets, environ 80 fois moins. Le contrôle des copies
+de cache recherche les origines par identifiant uniquement lorsque nécessaire,
+avec mêmes preuves URL/date/empreinte. Aucun lot ni compteur n'est réinitialisé.
+**Limite mesurée :** l'agrégation historique reste lente, 27,2 s en lecture directe
+et 38,2 s pour la réponse navigateur pendant la validation. La pagination ou un
+cache incrémental n'est pas annoncé comme réalisé.
+
+**Validation de cette passe :** 1 091 tests passent dans les deux chemins
+prescrits (100,316 s / 100,224 s), dont les régressions de projection, de
+réutilisation des preuves et d'adoption après interruption. Journaux
+`data/jobs/workspace-final-release-root-20261130.log` et
+`data/jobs/workspace-final-release-subdir-20261130.log`. Les 18 cas navigateur
+(six rubriques à 320, 390 et 1 440 px) ont la même navigation et aucun débordement
+de page. Filtres, fiche et création de liste sont vérifiés sur base isolée ;
+la liste compacte, le filtre WordPress et le suivi sont également vérifiés sur
+la base réelle, sans modification de ses données de revue ni nouvelle campagne.
+Le service local reprend le même plan et le même collecteur après redémarrage
+coopératif. L'adoption conserve aussi l'identifiant d'une tâche interrompue à
+reprendre ; une enveloppe de reprise créée en doublon lors de la validation a
+été annulée, le plan original reste actif. Aucun nouveau plan de découverte ni
+appel fournisseur n'a été ajouté par cette passe d'interface. Le déploiement
+VPS reste distinct de cette mise à jour locale.

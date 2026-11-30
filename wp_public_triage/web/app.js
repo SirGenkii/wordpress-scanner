@@ -94,6 +94,7 @@ async function request(path, body) {
 function batchQuery() { return model.data?.batch?.id ? `batch=${encodeURIComponent(model.data.batch.id)}` : ""; }
 function currentLists(site) { return Array.isArray(site.lists) ? site.lists : []; }
 function siteDecision(site) { return site.human_decision || "not_reviewed"; }
+function hasWordPressHistory(site) { return (site.wordpress_history?.observation_count ?? site.wordpress_history?.observations?.length ?? 0) > 0; }
 function isBusy() { return Boolean(model.data?.busy); }
 function discoveryRunning() { return (model.data?.batches || []).some((batch) => batch.state === "running"); }
 
@@ -103,7 +104,7 @@ function loadState(batchId, quiet = false) {
     try {
       const previousBusy = isBusy() || (model.data?.refreshes || []).some((item) => ["pending", "running"].includes(item.state));
       const query = batchId || model.data?.batch?.id;
-      const data = await request(`/api/state${query ? `?batch=${encodeURIComponent(query)}` : ""}`);
+      const data = await request(`/api/state?view=compact${query ? `&batch=${encodeURIComponent(query)}` : ""}`);
       model.data = data;
       const ids = new Set((data.sites || []).map((site) => Number(site.site_id)));
       model.selected = new Set([...model.selected].filter((id) => ids.has(id)));
@@ -134,6 +135,7 @@ async function checkRevision() {
 
 function renderState() {
   const data = model.data;
+  $("list-form").querySelector('button[type="submit"]').disabled = !data?.csrf_token;
   const sites = data.sites || [];
   const batches = data.batches || [];
   const lists = data.lists || [];
@@ -144,14 +146,11 @@ function renderState() {
     const progress = count === undefined ? `Objectif : ${hunt.target} sites WordPress avec anomalie sourcée` : `${count} / ${hunt.target} sites WordPress avec anomalie sourcée`;
     const states = {running: "recherche en cours", pending: "recherche préparée", paused: "checkpoint conservé", interrupted: "reprise nécessaire", target_reached: "objectif atteint", api_unavailable: "recherche API indisponible", api_call_limit: "limite technique API atteinte", budget_limited: "plafond financier atteint", plan_exhausted: "plan borné terminé", duration_limited: "durée du plan atteinte", access_missing: "accès API manquant"};
     const decomposition = hunt.summary?.agency_anomaly_sites === undefined ? "" : ` · ${hunt.summary.client_anomaly_sites} clients et ${hunt.summary.agency_anomaly_sites} agences`;
-    $("hunt-progress").textContent = `${progress}${decomposition} · ${states[hunt.state] || hunt.state}${hunt.counted_at ? ` · point du ${date(hunt.counted_at, true)}` : ""}. ${hunt.stop_reason || "Les refus et les anciennes références cassées seules restent hors compteur."} `;
-    const report = node("a", "Voir tous les dossiers et leurs preuves");
-    report.href = "/reports/anomalies";
+    const prefix = ["running", "pending"].includes(hunt.state) ? "" : "Campagne historique · ";
+    $("hunt-progress").textContent = `${prefix}${progress}${decomposition} · ${states[hunt.state] || hunt.state}${hunt.counted_at ? ` · point du ${date(hunt.counted_at, true)}` : ""}. ${hunt.stop_reason || "Les refus et les anciennes références cassées seules restent hors compteur."} `;
+    const report = node("a", "Ouvrir les incidents à examiner");
+    report.href = "/#incidents";
     $("hunt-progress").append(report);
-    $("hunt-progress").append(document.createTextNode(" · "));
-    const repairs = node("a", "Voir les vérifications prioritaires");
-    repairs.href = "/reports/repairs";
-    $("hunt-progress").append(repairs);
   }
   $("metric-total").textContent = sites.length;
   const wpSites = sites.filter((site) => site.cms?.name === "WordPress" && ["detected", "probable"].includes(site.cms.state));
@@ -222,7 +221,7 @@ function visibleSites() {
     const haystack = [site.site, site.title, ...(site.sources || []), ...(site.agency_names || []), ...agencies.flatMap((agency) => [agency.name, agency.site])].join(" ").toLocaleLowerCase("fr");
     if (search && !haystack.includes(search)) return false;
     if (cmsFilter === "wordpress" && !(site.cms?.name === "WordPress" && ["detected", "probable"].includes(site.cms.state))) return false;
-    if (cmsFilter === "wordpress_history" && !(site.wordpress_history?.observations || []).length) return false;
+    if (cmsFilter === "wordpress_history" && !hasWordPressHistory(site)) return false;
     if (!["all", "wordpress", "wordpress_history"].includes(cmsFilter) && (site.cms?.state || "unknown") !== cmsFilter) return false;
     if (reviewFilter !== "all" && siteDecision(site) !== reviewFilter) return false;
     if (frontFilter === "hunt_qualified" && !site.hunt_qualified) return false;
@@ -264,7 +263,7 @@ function renderTable() {
     const cms = site.cms || {};
     cmsCell.append(badge(cms.name || (cms.state === "not_observed" ? "Sans marqueur" : "Indéterminé"), cms.state === "detected" ? "positive" : cms.state === "probable" ? "warning" : "neutral"));
     cmsCell.append(node("span", caption(cms.state || "unknown"), "state-secondary"));
-    if (site.wordpress_history?.observations?.length && !site.wordpress_history.current) cmsCell.append(node("span", `WordPress observé le ${date(site.wordpress_history.observed_at)}`, "state-secondary"));
+    if (hasWordPressHistory(site) && !site.wordpress_history.current) cmsCell.append(node("span", `WordPress observé le ${date(site.wordpress_history.observed_at)}`, "state-secondary"));
     const publicCell = node("td");
     const publicState = site.public_state || {};
     publicCell.append(badge(caption(publicState.state || "not_observed"), publicState.state === "observable" ? "teal" : publicState.state === "partial" ? "warning" : ["blocked", "http_error", "collection_error"].includes(publicState.state) ? "danger" : "neutral"));
@@ -750,9 +749,11 @@ $("inspect-selected").addEventListener("click", () => refreshSelection($("inspec
 $("render-selected").addEventListener("click", () => refreshSelection($("render-selected"), false, true));
 $("list-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!model.data?.csrf_token) { message("Attendez le chargement du corpus avant de créer une liste."); return; }
   const result = await perform("/api/lists", {name: $("list-name").value}, "Liste créée.", event.submitter);
   if (result) $("list-name").value = "";
 });
 $("close-detail").addEventListener("click", () => $("site-dialog").close());
 $("site-dialog").addEventListener("close", () => { model.detailId = null; model.detail = null; });
+$("list-form").querySelector('button[type="submit"]').disabled = true;
 loadState();

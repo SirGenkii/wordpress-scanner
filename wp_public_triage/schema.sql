@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS observations (
     observed_at TEXT NOT NULL, page_json TEXT NOT NULL, extraction_json TEXT NOT NULL,
     raw_expires_at TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS observations_expiry ON observations(raw_expires_at);
 CREATE TABLE IF NOT EXISTS relations (
     id INTEGER PRIMARY KEY, agency_id INTEGER NOT NULL REFERENCES organizations(id),
     site_id INTEGER REFERENCES sites(id), identity_key TEXT NOT NULL UNIQUE

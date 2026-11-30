@@ -1,0 +1,41 @@
+# Preferred Coolify path: a standard Dockerfile Application. This definition is
+# an alternative Git-based Compose Application, with the app's own mandatory
+# authentication. Configure its wp-triage domain -> internal port 8080 in Coolify.
+# There is deliberately no host port mapping or unconnected Traefik middleware.
+services:
+  wp-triage:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      WP_DB: /data/triage.sqlite3
+      WP_HOST: 0.0.0.0
+      WP_PORT: "8080"
+      WP_WORKER_ENABLED: "1"
+      WP_PUBLIC_ORIGIN: ${WP_PUBLIC_ORIGIN:?Set the final HTTPS origin in Coolify}
+      WP_BASIC_AUTH_USERS: ${WP_BASIC_AUTH_USERS:?Set a bcrypt htpasswd line in Coolify}
+      WP_VAULT_KEY: ${WP_VAULT_KEY:?Set the persistent Fernet master key in Coolify}
+      WP_ADOPT_RESEARCH_KEY: ${WP_ADOPT_RESEARCH_KEY:-}
+    expose:
+      - "8080"
+    volumes:
+      - wp-triage-data:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  wp-triage-data:

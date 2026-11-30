@@ -19,7 +19,8 @@ def _client_rows(store, batch_id):
     store.batch(batch_id)
     return store.rows("""
         SELECT t.id AS task_id,t.agency_id,t.url,t.state AS task_state,
-               o.id AS observation_id,o.observed_at,o.raw_expires_at,o.page_json
+               o.id AS observation_id,o.observed_at,o.raw_expires_at,
+               json_extract(o.page_json,'$.sha256') AS observation_sha256
         FROM tasks t LEFT JOIN observations o ON o.task_id=t.id
         WHERE t.batch_id=? AND t.kind='client' ORDER BY t.id
     """, (batch_id,))
@@ -43,6 +44,14 @@ def _page_for_analysis(row):
     return page
 
 
+def _stored_page_for_analysis(store, row):
+    """Load one observation body only after its missing analysis is established."""
+    raw = store.one("SELECT page_json FROM observations WHERE id=?", (row["observation_id"],))
+    if raw is None:
+        raise ValueError("Observation conservée introuvable")
+    return _page_for_analysis({**row, "page_json": raw["page_json"]})
+
+
 def qualification_report(store, batch_id):
     """Lire les résultats, leur histoire et les manques sans analyse implicite.
 
@@ -61,8 +70,7 @@ def qualification_report(store, batch_id):
         if row["observation_id"] is None:
             unobserved += 1
         else:
-            page = json.loads(row["page_json"])
-            entry["observation_sha256"] = page.get("sha256")
+            entry["observation_sha256"] = row["observation_sha256"]
             for analysis in store.rows("SELECT * FROM technical_analyses WHERE observation_id=? ORDER BY id", (row["observation_id"],)):
                 analysis["result"] = json.loads(analysis.pop("result_json"))
                 entry["history"].append(analysis)
@@ -105,7 +113,7 @@ def qualify_batch(store, batch_id, stop_after=None):
         if existing:
             reused += 1
             continue
-        result = analyze_observation(_page_for_analysis(row))
+        result = analyze_observation(_stored_page_for_analysis(store, row))
         if result.get("analyzer_version") != ANALYZER_VERSION:
             raise ValueError("Version du résultat incompatible avec l'analyseur")
         with store.transaction():

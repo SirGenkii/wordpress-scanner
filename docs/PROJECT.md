@@ -1,6 +1,6 @@
 # Cadrage critique — découverte et qualification de sites
 
-Cadrage et état du projet, mis à jour le 29 novembre 2026. Ce document est le cadrage de référence ;
+Cadrage et état du projet, mis à jour le 30 novembre 2026. Ce document est le cadrage de référence ;
 [ROADMAP.md](../ROADMAP.md) définit les incréments, [AUDIT.md](AUDIT.md) les constats
 locaux et [DISCOVERY_SOURCES.md](DISCOVERY_SOURCES.md) les sources externes vérifiées.
 
@@ -226,9 +226,104 @@ propositions ; `revues-separees.csv` conserve les autres cas et `recontroles.csv
 le bilan des 16 sites. Les 82 empreintes de corps vérifiées ne remplacent ni la
 qualification de l'interlocuteur, ni la confirmation du besoin commercial.
 
+**Nouvelle continuation du 29 novembre, préparée à 19:07 UTC :** le propriétaire
+demande une grosse vague de collecte et d'analyse et conserve la prise de contact
+avec les six sites qu'il annonce. Trois plans enregistrés préparent 78 recherches
+dédupliquées, avec analyse des références et alternance entre découverte et
+contrôle des nouveaux WordPress. La préparation n'est pas une soumission API ;
+les résultats réels sont distingués des recherches planifiées dans le
+[bilan de la grande vague](SMART_PROSPECTING.md#grande-vague-de-collecte-et-danalyse-du-29-novembre).
+
 Deux usages commerciaux restent distincts : identifier une agence susceptible de devenir partenaire ; identifier une entreprise susceptible de demander une réparation. Le canal de découverte ne décide pas automatiquement qui sera contacté.
 
+**Demande du 30 novembre :** suivre la collecte dans une interface et permettre
+aux agents d'analyser les constats avec moins de lectures et de sorties inutiles.
+L'implémentation ajoute `/monitor` au serveur local existant. Elle distingue la
+présence vérifiée du travailleur, l'état du plan, les recherches récupérées, les
+contrôles et les anomalies datées. Une étape enfant en pause ou un checkpoint
+ancien n'est pas assimilé automatiquement à un arrêt ; une présence non vérifiable
+reste inconnue. La fin des recherches ne signifie pas la fin des analyses.
+
+Les agents disposent d'une liste paginée des dossiers courants, d'un résumé récent
+avec curseur et de détails d'observation demandés explicitement. La CLI
+`agent_watch` peut attendre en Python puis rendre un seul résultat utile, sans
+appel de modèle. Les lectures restent sans collecte, écriture SQLite ou décision
+humaine ; le curseur signifie « présenté », pas « analysé ». Ce suivi ne produit
+pas de notification de fin dans le chat et ne lance pas un agent LLM autonome.
+Le [guide du suivi et des agents](MONITORING.md) décrit les commandes et limites.
+
+**Validation logicielle :** 46 tests ciblés passent. Les 950 tests complets passent
+dans chacun des deux chemins prescrits (92,972 s / 93,123 s).
+Vérification navigateur effectuée à 320, 390 et 1 280 pixels, sans débordement
+horizontal ni erreur console : suivi réel actif, navigation vers les rapports,
+preuve datée, copie des commandes et ouverture de la file. Les états de fin,
+d'interruption, d'erreur et d'incertitude ont aussi été vérifiés avec des données
+synthétiques dans le navigateur, sans modifier le plan réel.
+
 L'hypothèse « les références d'agences fourniront suffisamment de besoins de réparation » doit être testée. Elles pourraient aussi surreprésenter des sites récents ou suivis. Ce biais est plausible, pas mesuré. Le canal entreprises permettra une comparaison ultérieure.
+
+**Demande suivante du 30 novembre :** estimer le délai restant et optimiser la
+pertinence des recherches à partir des résultats déjà obtenus. L'audit retrouve
+82 nouveaux sites avec preuve WordPress attribuables aux références clientes H,
+mais aucun des 28 dossiers stricts alors courants n'est encore attribuable à ces
+références. Les anciens et nouveaux canaux restent distingués. L'estimation
+prudente est de 12 à 24 heures supplémentaires pour H, avec faible confiance ;
+le plan total s'enrichit et peut durer davantage.
+
+**Choix local réversible :** comparer plus tôt trois étapes métier indépendantes
+dont les résultats sont déjà récupérés, conserver le reste de la collecte et
+réduire les visites inutiles. Le filtre `business-selection-7` écarte 13 profils
+de tiers supplémentaires parmi les 215 résultats métier H conservés ; le filtre
+de ressources évite d'explorer comme HTML les images ou documents publiés dans
+les portfolios. Ni les preuves, ni les décisions humaines, ni les configurations
+et quotas des enfants ne sont modifiés par ces choix. Les **968 tests passent
+dans les deux chemins prescrits** ; [audit et limites](SMART_PROSPECTING.md#rendement-et-ordre-de-travail--audit-du-30-novembre).
+
+**Demande explicite suivante du 30 novembre :** préparer le passage sur VPS avec
+Coolify et htpasswd ; gérer campagnes, revérifications, exports pour agents,
+identifiants de fournisseurs et limites depuis une véritable interface web.
+Les incidents PHP/5xx et les redirections à qualifier doivent être distingués des
+404 mineures qui ne justifient pas une prise de contact selon le propriétaire.
+
+**Implémentation vérifiée :** la console `/` complète le corpus `/corpus` et le
+suivi `/monitor`. Les tâches sont persistées, puis exécutées par un worker
+distinct du serveur HTTP avec le verrou existant. Les campagnes historiques
+reprennent leurs manifestes via du code versionné, sans script Python dans les
+données. Les exports JSONL/CSV et preuves optionnelles disposent d'un manifeste
+daté avec empreintes ; les secrets et réponses de compte fournisseur sont exclus.
+Le coffre chiffré ne renvoie que l'état des accès. DataForSEO est connecté ; les
+autres fournisseurs proposés sont explicitement limités au stockage de clés.
+Les plafonds journaliers UTC s'ajoutent au cadre financier conservé ; leur
+atteinte diffère la reprise sans abandonner la campagne.
+
+Le rapport courant contient six dossiers PHP/5xx prioritaires et 22 dossiers
+404 mineurs, sans modifier son compteur strict de 28. Les redirections restent
+des revues sans verdict de compromission. Les **1 082 tests passent dans les
+deux chemins prescrits** et l'image Docker a passé un essai réel de sauvegarde
+des clés, export, authentification et redémarrage avec conservation des données,
+sans appel fournisseur. Le [guide VPS](DEPLOYMENT.md) décrit les paramètres et
+la migration ; la cible Coolify/VPS et le domaine restent à fournir pour le
+déploiement distant. La disponibilité locale ne vaut pas une mise en ligne VPS.
+
+**Unification demandée ensuite le 30 novembre :** la console, le corpus et le
+suivi partagent désormais navigation, en-tête, couleurs, typographie et composants.
+Les liens mènent aux incidents classés de la console ; les rapports exportables
+restent disponibles séparément. Les filtres, fiches, listes, notes, preuves et
+commandes agents existants sont conservés. Le suivi explique les parcours
+publics et la mise en file des nouvelles campagnes pendant les contrôles.
+
+Le tableau du corpus utilise une projection légère des mêmes faits ; les
+historiques détaillés restent dans les fiches et les exports. Sur 4 748 sites,
+la réponse passe de 362,5 Mo à 4,5 Mo. La résolution des copies de cache évite
+un scan global des corps HTML, en conservant les vérifications URL/date/empreinte.
+**Limite observée :** l'agrégation interne complète prend encore environ
+27 secondes avant projection ; cette livraison ne prétend pas l'avoir remplacée
+par une liste paginée ou un cache incrémental.
+
+Les **1 091 tests passent dans les deux chemins prescrits** ; les 18 cas de
+navigation à 320, 390 et 1 440 px passent également. La reprise après interruption
+conserve la même tâche, avec ses manifestes et ses limites. La collecte locale
+est active et cette unification n'ajoute aucune campagne de découverte.
 
 ## 3. Principales faiblesses du plan initial
 

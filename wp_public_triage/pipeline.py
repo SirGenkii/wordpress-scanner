@@ -34,6 +34,42 @@ EXTENSION_LIMITS = {
     "max_gets": 300, "max_seconds": 600, "task_seconds": 60,
 }
 
+STATIC_SOURCE_REASON = "Ressource statique publiée ; preuve conservée, exploration HTML non effectuée"
+_SOURCE_LINK_KINDS = {"portfolio", "project", "qualification"}
+_STATIC_SOURCE_PATH = re.compile(r"\.(?:jpe?g|png|gif|webp|svg|pdf|zip|mp4|css|js)$", re.I)
+
+
+def _static_source_resource(url):
+    # This is a queue policy, not a content-type or HTTP-success assertion.
+    # Leave extensionless URLs and paths such as /project.jpg/ observable.
+    return bool(_STATIC_SOURCE_PATH.search(urlsplit(url).path))
+
+
+def _skip_static_source(store, task):
+    """Keep an automatic internal resource's provenance without visiting it.
+
+    Explicit roots/edges, client destinations and already observed tasks remain
+    under their original policy. In particular this does not filter assets from
+    a requested front/browser inspection or turn an old failure into a success.
+    """
+    if (task["state"] != "pending" or task["kind"] not in _SOURCE_LINK_KINDS
+            or not _static_source_resource(task["url"])):
+        return False
+    if store.one("SELECT id FROM observations WHERE task_id=? LIMIT 1", (task["id"],)):
+        return False
+    edges = store.rows("""SELECT p.url,p.kind,p.batch_id,p.agency_id FROM task_edges e
+        LEFT JOIN tasks p ON p.id=e.parent_task_id WHERE e.task_id=?""", (task["id"],))
+    if not edges or any(edge["url"] is None or edge["batch_id"] != task["batch_id"]
+                        or edge["agency_id"] != task["agency_id"]
+                        or edge["kind"] not in {"agency", *_SOURCE_LINK_KINDS}
+                        or host_key(edge["url"]) != host_key(task["url"]) for edge in edges):
+        return False
+    changed = store.db.execute("""UPDATE tasks SET state='skipped',error=?,updated_at=?
+        WHERE id=? AND state='pending'
+        AND NOT EXISTS(SELECT 1 FROM observations WHERE task_id=tasks.id)""",
+        (STATIC_SOURCE_REASON, now(), task["id"]))
+    return changed.rowcount == 1
+
 
 @dataclass(frozen=True)
 class RequestReservation:
@@ -518,13 +554,21 @@ def _queue_links(store, task, extraction, observation_id):
             continue
         if host_key(url) != host_key(task["url"]) or url == task["url"]:
             continue
-        existing = store.one("SELECT id FROM tasks WHERE batch_id=? AND agency_id=? AND url=? AND kind!='client'", (task["batch_id"], task["agency_id"], url))
+        existing = store.one("SELECT id,kind FROM tasks WHERE batch_id=? AND agency_id=? AND url=? AND kind!='client'", (task["batch_id"], task["agency_id"], url))
+        if existing:
+            role = existing["kind"]
+        if role in _SOURCE_LINK_KINDS and _static_source_resource(url):
+            resource_id = store.enqueue(task["batch_id"], task["agency_id"], url, role,
+                                        task["depth"] + 1, 4, parent_task_id=task["id"],
+                                        evidence={**link, "observation_id": observation_id})
+            resource = store.one("SELECT * FROM tasks WHERE id=?", (resource_id,))
+            _skip_static_source(store, resource)
+            extraction.setdefault("deferred_links", []).append({**link, "reason": "static_resource"})
+            continue
         count = store.db.execute("SELECT COUNT(*) FROM tasks WHERE batch_id=? AND agency_id=? AND kind!='client' AND state!='skipped'", (task["batch_id"], task["agency_id"])).fetchone()[0]
         role_count = store.db.execute("SELECT COUNT(*) FROM tasks WHERE batch_id=? AND agency_id=? AND kind=? AND state!='skipped'", (task["batch_id"], task["agency_id"], role)).fetchone()[0]
         role_limit = config["max_projects_per_agency"] if role == "project" else 2
-        if existing:
-            role = store.one("SELECT kind FROM tasks WHERE id=?", (existing["id"],))["kind"]
-        elif count >= config["max_pages_per_agency"] or role_count >= role_limit:
+        if not existing and (count >= config["max_pages_per_agency"] or role_count >= role_limit):
             extraction.setdefault("deferred_links", []).append({**link, "reason": "page_budget"})
             continue
         store.enqueue(task["batch_id"], task["agency_id"], url, role, task["depth"] + 1,
@@ -659,6 +703,11 @@ def run_batch(store, batch_id, client=None, collector=collect_page, progress=pri
             task = store.one("SELECT * FROM tasks WHERE batch_id=? AND state='pending' ORDER BY priority,id LIMIT 1", (batch_id,))
             if not task:
                 break
+            if task["kind"] in _SOURCE_LINK_KINDS and _static_source_resource(task["url"]):
+                with store.transaction():
+                    omitted = _skip_static_source(store, task)
+                if omitted:
+                    continue
             get_count = store.db.execute("SELECT COUNT(*) FROM http_calls WHERE batch_id=?", (batch_id,)).fetchone()[0]
             page = _cached_page(store, task, config)
             if page is None and get_count >= config["max_gets"]:

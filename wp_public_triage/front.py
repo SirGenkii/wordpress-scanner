@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from .collection import CSS_ACCEPT, SCRIPT_ACCEPT, collect_page
 from .front_analysis import FRONT_ANALYZER_VERSION, analyze_front, critical_assets
 from .pipeline import RequestReservation
-from .qualification import _page_for_analysis
+from .qualification import _page_for_analysis, _stored_page_for_analysis
 from .refresh import REFRESH_LIMITS, REFUSAL_HOURS, _date, _is_refusal, _refresh_batch, create_refresh, run_refresh
 from .site_reporting import _observed_order
 from .storage import BudgetExceeded, dumps, now, site_key
@@ -35,7 +35,8 @@ def _client_rows(store, batch_id=None):
     if batch_id is not None:
         store.batch(batch_id)
     return store.rows("""SELECT t.id AS task_id,t.batch_id,t.agency_id,t.url,t.state AS task_state,
-                                 o.id AS observation_id,o.observed_at,o.raw_expires_at,o.page_json
+                                 o.id AS observation_id,o.observed_at,o.raw_expires_at,
+                                 json_extract(o.page_json,'$.sha256') AS observation_sha256
                           FROM tasks t LEFT JOIN observations o ON o.task_id=t.id
                           WHERE t.kind='client'""" + (" AND t.batch_id=?" if batch_id is not None else "") + " ORDER BY t.id",
                       (batch_id,) if batch_id is not None else ())
@@ -145,7 +146,7 @@ def front_report(store, batch_id=None):
         if row["observation_id"] is None:
             unobserved += 1
         else:
-            entry["observation_sha256"] = json.loads(row["page_json"]).get("sha256")
+            entry["observation_sha256"] = row["observation_sha256"]
             for analysis in store.rows("SELECT * FROM front_analyses WHERE observation_id=? ORDER BY id", (row["observation_id"],)):
                 analysis["result"] = json.loads(analysis.pop("result_json"))
                 entry["history"].append(analysis)
@@ -190,7 +191,7 @@ def analyze_front_batch(store, batch_id=None, stop_after=None):
         if store.one("SELECT id FROM front_analyses WHERE observation_id=? AND analyzer_version=?", (row["observation_id"], FRONT_ANALYZER_VERSION)):
             reused += 1
             continue
-        result = analyze_front(_page_for_analysis(row))
+        result = analyze_front(_stored_page_for_analysis(store, row))
         if result.get("analyzer_version") != FRONT_ANALYZER_VERSION:
             raise ValueError("Version du résultat incompatible avec l'analyseur front")
         with store.transaction():
@@ -213,7 +214,7 @@ def analyze_site_page_fronts(store, batch_id=None, stop_after=None):
         raise ValueError("stop_after doit être un entier positif")
     if batch_id is not None:
         store.batch(batch_id)
-    rows = store.rows("""SELECT t.url,o.id AS observation_id,o.observed_at,o.page_json,o.raw_expires_at
+    rows = store.rows("""SELECT t.url,o.id AS observation_id,o.observed_at,o.raw_expires_at
                          FROM tasks t JOIN observations o ON o.task_id=t.id WHERE t.kind='site_page'"""
                       + (" AND t.batch_id=?" if batch_id is not None else "") + " ORDER BY o.id",
                       (batch_id,) if batch_id is not None else ())
@@ -222,7 +223,7 @@ def analyze_site_page_fronts(store, batch_id=None, stop_after=None):
         if store.one("SELECT id FROM front_analyses WHERE observation_id=? AND analyzer_version=?", (row["observation_id"], FRONT_ANALYZER_VERSION)):
             reused += 1
             continue
-        result = analyze_front(_page_for_analysis(row))
+        result = analyze_front(_stored_page_for_analysis(store, row))
         if result.get("analyzer_version") != FRONT_ANALYZER_VERSION:
             raise ValueError("Version du résultat incompatible avec l'analyseur front")
         with store.transaction():
@@ -273,7 +274,7 @@ def _enqueue_assets(store, batch_id):
     for row in _client_rows(store, batch_id):
         if row["observation_id"] is None:
             continue
-        for asset in critical_assets(_page_for_analysis(row)):
+        for asset in critical_assets(_stored_page_for_analysis(store, row)):
             with store.transaction():
                 task_id = store.enqueue(batch_id, row["agency_id"], asset["url"], "front_asset", priority=2,
                                         parent_task_id=row["task_id"], evidence={"kind": "declared_front_asset",

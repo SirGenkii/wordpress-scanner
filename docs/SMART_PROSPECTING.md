@@ -593,3 +593,235 @@ Les six régressions supplémentaires et la suite complète portent la validatio
 `data/jobs/reference20-full-subdir-20261129.log`. Le collecteur est interrompu
 proprement pour ce changement puis relancé avec les mêmes enfants et quotas ;
 l'export corrigé reste à distinguer des instantanés antérieurs.
+
+## Grande vague de collecte et d'analyse du 29 novembre
+
+**Nouvelle demande utilisateur :** repartir sur une grosse vague de scraping et
+d'analyse, pendant que le propriétaire prend lui-même contact avec six sites.
+Ces contacts annoncés ne constituent pas des messages envoyés par le projet ni
+des revues humaines attribuables automatiquement à six fiches supposées. Le
+résultat attendu reste de nouvelles références WordPress avec provenance, puis
+des dossiers de dépannage argumentés lorsque les observations le justifient.
+
+**Préparation réellement enregistrée à 19:07:48 UTC :** 78 nouvelles requêtes
+dédupliquées, réparties en 54 villes d'agences et 24 cellules activité/ville.
+Trois plans de 26 requêtes et 20 étapes chacun sont rattachés au même plan de
+recherche ; les 25 anciennes requêtes E/F/G déjà payées restent conservées.
+
+| Plan | Zones recherchées | Identifiant |
+| --- | --- | --- |
+| H1 | Nord, Normandie et Centre | `191300ccb618` |
+| H2 | Ouest et Sud-Ouest | `4237c26c22d0` |
+| H3 | Méditerranée, Provence et Alpes | `1f0db4b4ed38` |
+
+Ces zones décrivent les recherches, sans attribuer aux sites clients une
+implantation déduite du moteur. La proposition figée est
+`data/jobs/large-wave-proposal-20261129.json` ; le script local
+`data/jobs/prepare-large-wave-20261129.py` et son audit
+`data/jobs/large-wave-preparation-20261129.json` conservent les identifiants et
+contrôles. La seconde exécution ne crée aucun plan, quota ou point de départ
+supplémentaire. La préparation n'effectue aucun appel API et ne signifie pas que
+les 78 recherches ont déjà été soumises au fournisseur.
+
+Le mode financier `provider_account` déjà autorisé reste appliqué, avec limite
+quotidienne observée de 0,20 USD chez le fournisseur. Le nominal de 78 recherches
+Standard à 0,0006 USD est **0,0468 USD** ; c'est une estimation de coût, pas un
+nouveau budget ni une garantie de soumission intégrale. Les refus de quota,
+réservations incertaines et coûts effectivement retournés restent décomptés.
+
+**Choix local réversible d'ordonnancement :** `research_scheduling` sélectionne
+les tâches sans changer leur périmètre ou leur quota. Dans le mode explicitement
+amendé, deux enfants de qualification ou de contrôle au premier plan sont
+intercalés avec une étape d'expansion. Les plans d'expansion actifs alternent de
+façon circulaire, en conservant leur ordre interne. Les recontrôles urgents
+restent prioritaires et les anciens contrôles de fond restent après la découverte.
+Cette alternance permet de chercher de nouvelles zones tout en analysant les
+WordPress découverts ; elle ne demande pas de terminer toute la file de parcours
+avant la région suivante. Sans `large_wave_scheduling`, l'ordre historique reste
+inchangé. Le collecteur unique reprend ses enfants existants.
+
+**Validation : 904 tests verts dans les deux chemins prescrits** (72,086 s /
+72,672 s), dont 15 cas du sélecteur et de sa compatibilité historique. Journaux :
+`data/jobs/large-wave-full-root-20261129.log` et
+`data/jobs/large-wave-full-subdir-20261129.log`. Le gel de départ
+`data/jobs/large-wave-baseline-20261129.json` contient 2 951 fiches ; le contrôle
+de préparation conserve appels, anciennes configurations et données humaines,
+sans nouvelle observation, fiche ni erreur de clé étrangère.
+
+**Première exécution vérifiée, checkpoint de 19:08:48 UTC :** 18 des 78 nouvelles
+recherches ont une soumission fournisseur confirmée, toutes dans H1. Six contrôles
+de compte gratuits sont aussi terminés ; aucun résultat de recherche n'est encore
+récupéré à cet instant. Le coût supplémentaire confirmé est **0,0108 USD**. Le
+registre historique passe de 553 à 577 appels et de 0,1014 à 0,1122 USD ; ce cumul
+n'est pas la dépense quotidienne du compte. La borne locale de pré-envoi de 18
+recherches entraîne une pause avec reprise prévue après 19:09:29 UTC, sans
+indisponibilité API constatée. Les autres plans et leurs recherches déjà payées
+restent dans la rotation, avec les qualifications et contrôles intercalés.
+
+Les fichiers `progress.json`, `scope.json` et `recherches.csv` sont produits dans
+`data/exports/large-wave-20261129-live/` ; le CSV décrit les 78 requêtes prévues,
+pas 78 résultats acquis. Le premier journal de progression distingue 18 requêtes
+soumises, zéro récupérée et zéro résultat. Le job prévoit aussi un export
+`large-wave-20261129-final` après toutes les étapes ; cet export final n'est pas
+encore exécuté. La comparaison avec le gel de départ inclura aussi la poursuite
+des vagues antérieures ; elle ne mesure pas un effet exclusivement attribuable
+à H1/H2/H3.
+
+**Analyse complémentaire du cache, snapshot de 19:16:23 UTC :** le script local
+`data/jobs/cache-content-review-20261129.py` considère 538 dernières observations
+de racines du 29 novembre, dédupliquées avec les alias permanents prouvés. Il
+analyse 310 racines candidates avec WordPress détecté, dont les 310 empreintes
+sont concordantes ; 58 dernières réponses non exploitables et 170 sans détection
+WordPress ne sont pas remplacées par une ancienne réponse plus favorable.
+Avec trois articles déjà en cache, 541 pages sont considérées en 6,576 secondes,
+sans GET, écriture en base, revue humaine ou message envoyé.
+
+La recherche structurelle de blocs de liens avec CSS inline retrouve seulement
+Galaxi, témoin déjà connu avec 55 liens et clipping/dimensions 1px ; aucun nouveau
+cas comparable ni limite du parseur n'est relevé. L'audit est
+`data/jobs/cache-content-review-20261129.json`. Ce constat porte sur le HTML des
+dernières racines récentes : il ne couvre pas toutes les pages internes, les
+racines non observées ce jour, ni le masquage par CSS externe ou JavaScript.
+Il ne certifie pas les sites sains et n'efface pas la piste Galaxi à qualifier.
+
+**Premiers résultats réellement reçus, vérification de 19:19:48 UTC :** 24 des
+78 requêtes ont une soumission confirmée et trois recherches H1 — Calais,
+Boulogne-sur-Mer et Saint-Omer — ont été récupérées, soit **29 résultats moteurs
+bruts**. Le coût supplémentaire confirmé atteint 0,0144 USD ; le registre
+historique atteint 0,1158 USD, distinct du cumul quotidien du compte fournisseur.
+La première étape H1 est en cours et conserve 24 observations de pages sources,
+avec réutilisation possible du cache et dates originelles préservées. Ces pages
+d'agences ou de références ne sont pas 24 nouveaux clients WordPress ni des
+anomalies établies ; leur qualification et l'exploration des références suivent.
+
+`data/jobs/large-wave-start-check-20261129.json` consigne ce contrôle en lecture
+seule : anciens appels API, configurations et données humaines conservés, aucune
+erreur de clé étrangère, aucun GET ou changement de base par cette vérification.
+Le collecteur reste actif ; le précédent instantané 18 soumissions / zéro résultat
+demeure le constat historique de 19:08:48 UTC.
+
+**Bilan de dépannage à la reprise de 21:16 UTC :** aucun nouveau dossier strict
+ni nouvelle URL n'est admis depuis le gel de 19:07 ; le rapport conserve **23
+sites et 35 URL**. L'audit `data/jobs/large-wave-repair-audit-20261129-2116.json`,
+produit à 21:22 UTC, distingue les 357 pages de parcours conservées sur 73 sites :
+349 sans signal des règles et huit indéterminées. Ces états ne démontrent pas le
+bon fonctionnement de toutes les interactions. Coolpac ENR répond 503 et deux
+URL Lovable répondent 404, sans preuve WordPress établie : ces observations
+restent hors compteur, sans inventer de besoin de réparation WordPress.
+
+L'export en lecture seule de 21:19:36 UTC conserve **3 329 fiches et 1 421 candidats
+WordPress détectés**, soit 1 417 groupes canoniques et 66 nouvelles fiches WP
+canoniques depuis le gel de départ. Cette comparaison comprend aussi les vagues
+antérieures encore actives ; ces 66 ajouts ne sont pas attribués exclusivement
+aux recherches H1/H2/H3 et ne constituent pas 66 nouveaux besoins de dépannage.
+
+**Résultats payés récupérés à 21:28:45 UTC :** trois exécutions bornées du script
+`data/jobs/retrieve-large-wave-ready-results-20261129.py` récupèrent les 69
+requêtes H déjà payées encore en attente, dans 39 enfants. Les 108 lectures API
+gratuites font passer le registre de 689 à 797 appels, sans nouveau POST,
+contrôle de compte, GET de site ou observation. Le coût historique reste
+0,1482 USD. Les huit contrôles de chaque exécution passent : anciens appels,
+configurations, données humaines, observations, compteurs HTTP et coût conservés,
+avec seulement les opérations gratuites attendues. L'audit est
+`data/jobs/large-wave-paid-results-retrieval-20261129.json`.
+
+Les **78 recherches H sur 78 sont maintenant récupérées**, avec 733 résultats
+moteurs bruts : 88 provenant des neuf premières recherches et 645 des 69 lectures
+complémentaires. La récupération des résultats est terminée ; l'exploration des
+sources, leur qualification et les parcours clients restent en cours.
+
+**Priorité ajustée à 21:27:29 UTC :** la campagne existante `c84f1ac9fc05`, portant
+sur 100 sites en dix groupes, passe de l'arrière-plan au premier plan. Seul son
+indicateur `background` change ; manifeste, ordre interne, enfants, compteurs et
+budgets restent conservés, avec les plafonds déjà prévus de 2 000 GET et 6 000
+secondes. Aucun enfant n'est créé lors de cette promotion ; un deuxième passage
+est idempotent. L'alternance deux enfants de contrôle pour une étape d'expansion
+reste appliquée.
+
+L'audit `data/jobs/repair-targeting-20261129-2116.json` retrouve sur les 100 sites
+une provenance candidate active et une URL d'entrée déjà observée, sans rejet,
+recoupement avec les dossiers actuels ou parcours frais. Le rejeu détaillé des
+20 prochaines racines retrouve 19 preuves WP et 15 sites avec liens de contact,
+devis ou réservation. Six racines du 29 novembre attendaient en arrière-plan.
+Ces indices soutiennent une hypothèse de priorité, sans garantir une anomalie ou
+un besoin commercial ; les dates du cache ne sont pas rafraîchies par l'audit.
+Le travailleur doit réobserver les entrées et suivre les liens effectivement
+republiés. `data/jobs/repair-analysis-promotion-20261129-2116.json` conserve les
+sept contrôles verts de l'amendement.
+
+Le collecteur est relancé à 21:29 UTC et reprend l'approfondissement H3 interrompu
+avec ses quotas restants, puis les analyses prioritaires en alternance. Les
+100 sites sont une sélection planifiée, pas 100 contrôles déjà exécutés. Aucun
+code produit n'est modifié pour cette récupération ou cette promotion ; la suite
+de 904 tests précédemment validée reste le dernier contrôle logiciel complet.
+
+## Rendement et ordre de travail — audit du 30 novembre
+
+**Demande utilisateur :** estimer la durée restante, évaluer la pertinence des
+recherches au vu des résultats et optimiser le travail maintenant.
+
+**Constat en lecture seule vers 01:04 Paris :** les références clientes actives
+des nouvelles campagnes H représentent 329 sites dédupliqués, dont 106 avec une
+preuve WordPress conservée et 82 absents du gel de départ de 19:07 UTC. H1 apporte
+29 de ces nouveaux WordPress, H2 44 et H3 neuf ; les chevauchements entre campagnes
+sont conservés, sans sommer leurs références brutes. Les preuves utilisent les
+claims candidates encore actives, la qualification technique conservée et les
+alias racine permanents démontrés. Ce rendement confirme l'intérêt du canal pour
+enrichir le corpus, sans prouver un besoin de dépannage.
+
+Aucun des 28 dossiers stricts du rapport courant n'est encore relié à une
+référence cliente H active. Le bilan global depuis le gel passe de 23 à 28
+dossiers et de 249 à 451 sites avec contrôle frais ; il comprend aussi les
+anciennes vagues. Trois dossiers courants appartiennent à la sélection
+prioritaire de 100 sites `c84f1ac9fc05` : Cap Scandinavia, Cours Plongée Paris et
+Alma France. Une sélection ciblée de sites déjà connus produit donc des constats
+utiles pendant l'élargissement. Leur portée et leur valeur commerciale restent
+à confirmer.
+
+**Estimation, pas échéance garantie :** à paramètres constants, compter environ
+12 à 24 heures supplémentaires pour les campagnes H, avec faible confiance.
+Au relevé de 01:05 Paris, dix étapes sur 60 sont terminées ou bornées ; les 50
+restantes comprennent 26 étapes agences/portfolios et 24 entreprises. Le plan
+global peut dépasser 24 heures car il ajoute des candidats et des contrôles aux
+découvertes. Les 1 068 WordPress sans contrôle frais sur 48 heures ne constituent
+pas une file exacte à diviser par un débit. Les manifestes portent alors 72
+groupes de contrôle non terminés, soit 686 sites, plus 12 candidats. Les contrôles
+ont avancé d'environ 42 sites par heure depuis 19:07 UTC et 53 par heure sur les
+deux dernières heures, en alternance avec la découverte.
+
+**Choix local réversible :** comparer plus tôt trois cellules métier déjà payées
+et récupérées, en conservant tous les autres travaux : couvreur Valenciennes
+(`fb32c387153a`, cinq sites propres plausibles dans les résultats), camping
+Saint-Malo (`06600db5a3e8`, sept) et paysagiste Thonon (`fda26489e8af`, six).
+Cette sélection repose sur les résultats conservés et couvre devis/contact,
+réservation et prestations. Aucun CMS ni problème n'est supposé avant la visite.
+`prioritize_retrieved_business_steps` conserve les indices d'origine, dépendances
+search/grow, enfants, limites et registres. Seules les étapes indépendantes
+explicitement choisies passent devant les autres ; les anciens plans conservent
+leur ordre sans cet amendement. Une panne fournisseur reste bloquante.
+
+Deux autres gaspillages sont confirmés : les 215 résultats métier conservés
+contiennent encore des profils d'intermédiaires admis comme entreprises ; les
+pages AlezPC ont fait visiter 13 images comme réalisations, soit 26 tentatives
+HTTP historiques sans HTML exploitable. Le filtrage doit conserver les résultats
+et les preuves, rester précis par URL/éditeur et laisser les observations
+historiques intactes. Une ressource écartée de l'exploration HTML ne devient ni
+une page saine ni un incident réparé. L'effet sur la durée future reste à mesurer.
+
+**Filtrage vérifié sur les résultats conservés :** `business-selection-7`
+écarte 13 profils d'intermédiaires supplémentaires : six en H1, six en H2 et un
+en H3. Sur 215 lignes, la sélection automatique passe de 136 à 123 candidats
+entreprises ; les 123 restants ne sont pas tous validés comme sites propres.
+Les règles sont bornées aux hôtes et chemins observés d'Airbnb, Mapquest,
+l'annuaire La Voix du Nord, UNEP, Toocamp et de deux éditeurs touristiques.
+Les racines, contacts, routes voisines, noms commerciaux et CMS ne sont pas
+utilisés pour élargir ces exclusions. Le pilote camping passe ainsi de dix à
+sept candidats, le pilote paysagiste de sept à six ; les cinq couvreurs restent
+candidats. Les anciennes observations et revues humaines sont préservées.
+
+Le filtre de ressources intervient seulement dans l'exploration automatique
+interne d'une agence. Il conserve une tâche `skipped`, son motif et ses arêtes,
+sans observation factice ou tentative HTTP. Les clients, sources explicites,
+provenances mixtes et tâches déjà observées restent sous leur politique
+initiale. Aucun des 13 fichiers historiques AlezPC n'est effacé ou requalifié
+par ce choix ; aucun fichier de ce type n'était encore en attente au relevé.

@@ -72,6 +72,68 @@ def snapshot(store, batch_id=None):
     return result
 
 
+def compact_snapshot(store, batch_id=None):
+    """Project list facts only; details and exports retain the complete snapshot.
+
+    Use the same aggregation and read transaction as the full view so aliases,
+    human decisions, unknown states and dated WordPress evidence cannot diverge.
+    Public source trees and observation histories are fetched from /api/site only.
+    """
+    return compact_state(snapshot(store, batch_id))
+
+
+def compact_state(state):
+    """Pure allowlisted projection consumed by the corpus table and its filters."""
+    def take(value, keys):
+        return {key: value[key] for key in keys if key in value} if isinstance(value, dict) else {}
+
+    def batch(value):
+        if value is None:
+            return None
+        result = take(value, ("id", "city", "source", "state", "created_at", "activity"))
+        result["config"] = take(value.get("config"), ("activity",))
+        return result
+
+    def triage(value):
+        return {"triage": take((value or {}).get("triage"), ("state",))}
+
+    sites = []
+    for site in state.get("sites", []):
+        row = take(site, ("site_id", "site", "title", "observed_at", "analyzed_at", "observation_id",
+                          "observation_source_batch_id", "reference_state", "human_decision",
+                          "agency_ids", "agency_names", "sources", "hunt_qualified"))
+        row["cms"] = take(site.get("cms"), ("name", "state"))
+        row["public_state"] = take(site.get("public_state"), ("state", "coverage"))
+        row["lists"] = [take(item, ("id", "name")) for item in site.get("lists", [])]
+        history = site.get("wordpress_history") or {}
+        row["wordpress_history"] = {**take(history, ("state", "observed_at", "current")),
+                                    "observation_count": len(history.get("observations", []))}
+        if "front" in site:
+            row["front"] = {**take(site["front"], ("observation_id", "observed_at", "analyzed_at")),
+                            **triage(site["front"])}
+        if "paths" in site:
+            row["paths"] = {**take(site["paths"], ("batch_id", "state")), **triage(site["paths"])}
+        browser = site.get("browser")
+        if "browser" in site:
+            row["browser"] = ({**take(browser, ("observation_id", "observed_at", "analyzed_at")),
+                               "result": triage(browser.get("result"))} if browser else None)
+        if site.get("business"):
+            row["business"] = {"qualification": take(site["business"].get("qualification"),
+                                                     ("name", "location_state", "identity_state", "activity_state"))}
+        sites.append(row)
+    result = {"view": "compact", "batch": batch(state.get("batch")),
+              "batches": [batch(item) for item in state.get("batches", [])], "sites": sites,
+              "lists": [take(item, ("id", "name", "site_count")) for item in state.get("lists", [])],
+              "refreshes": [take(item, ("id", "state", "source", "created_at", "site_count", "global_site_count"))
+                            for item in state.get("refreshes", [])]}
+    for key in ("revision", "api_global", "hunt"):
+        if key in state:
+            result[key] = state[key]
+    if "agencies" in state:
+        result["agencies"] = [take(item, ("id", "name", "site")) for item in state["agencies"]]
+    return result
+
+
 def _snapshot(store, batch_id=None):
     """Lire le corpus sans déclencher de collecte, d'analyse ou de décision."""
     if batch_id is None or batch_id == "all":

@@ -1262,12 +1262,6 @@ dialog::backdrop {
   .sidebar {
     padding:13px 15px
   }
-  .sidebar nav a:not(.active) {
-    display:none
-  }
-  .brand-sub {
-    display:none
-  }
   .topbar {
     padding:0 16px
   }
@@ -1386,3 +1380,35 @@ td {
 .refresh-detail .button { margin:0 8px 8px 0 }
 
 .browser-shot { display:block; width:100%; height:auto; margin-top:14px; border:1px solid var(--border); border-radius:8px }
+
+/* Corpus content shares the console shell and keeps its review controls. */
+body[data-workspace="corpus"] .metrics { gap:17px; margin-bottom:26px }
+body[data-workspace="corpus"] .metric { border-radius:12px; padding:20px 21px; box-shadow:none; min-width:0 }
+body[data-workspace="corpus"] .metric strong { font-size:2.1rem; line-height:1.2; letter-spacing:-.045em; margin:13px 0 10px; font-variant-numeric:tabular-nums }
+body[data-workspace="corpus"] .metric small { font-size:.875rem; line-height:1.55 }
+body[data-workspace="corpus"] .page-intro { max-width:800px }
+body[data-workspace="corpus"] .panel-heading { padding:21px 24px; align-items:flex-start }
+body[data-workspace="corpus"] .corpus-view-actions { display:flex; align-items:flex-end; justify-content:flex-end; gap:12px; flex-wrap:wrap; min-width:0; max-width:100% }
+body[data-workspace="corpus"] .batch-field { display:grid; gap:5px; font-size:.875rem; white-space:normal }
+body[data-workspace="corpus"] .batch-field select { margin:0; width:100%; max-width:290px }
+body[data-workspace="corpus"] .corpus-view-actions .button { flex-shrink:0; min-height:37px; font-size:.875rem }
+body[data-workspace="corpus"] .filters { padding:0 24px 20px; gap:10px }
+body[data-workspace="corpus"] .detail-header { background:#fff; padding:23px 26px }
+body[data-workspace="corpus"] .detail-content { padding:24px 26px }
+@media(max-width:1000px) {
+  body[data-workspace="corpus"] .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px }
+  body[data-workspace="corpus"] .corpus-panel>.panel-heading { flex-wrap:wrap }
+  body[data-workspace="corpus"] .corpus-view-actions { justify-content:flex-start }
+}
+@media(max-width:520px) {
+  body[data-workspace="corpus"] .metrics { gap:10px; margin-bottom:21px }
+  body[data-workspace="corpus"] .metric { padding:17px 14px }
+  body[data-workspace="corpus"] .metric strong { font-size:1.9rem; margin:9px 0 }
+  body[data-workspace="corpus"] .panel-heading { padding:18px 17px }
+  body[data-workspace="corpus"] .filters { padding:0 17px 17px }
+  body[data-workspace="corpus"] .corpus-view-actions { width:100%; align-items:stretch; gap:10px }
+  body[data-workspace="corpus"] .batch-field { flex:1 1 100% }
+  body[data-workspace="corpus"] .batch-field select { max-width:none; min-width:0 }
+  body[data-workspace="corpus"] .detail-header { padding:18px }
+  body[data-workspace="corpus"] .detail-content { padding:20px 18px }
+}

@@ -483,6 +483,112 @@ class BusinessPipelineTests(unittest.TestCase):
             self.assertEqual(business_selection({"url": "https://" + host + "/fiche/camping-exemple/",
                                                  "title": "Camping Exemple"}), "business_candidate")
 
+    def test_h_wave_intermediaries_require_the_observed_exact_publisher_and_namespace(self):
+        routes = (("airbnb.fr", "/rooms/12345", "platform_candidate"),
+                  ("mapquest.com", "/fr/hauts-de-france/atelier-exemple-12345", "directory_candidate"),
+                  ("mapquest.com", "/fr/nord/atelier-exemple-12345", "directory_candidate"),
+                  ("mapquest.com", "/fr/pays-de-la-loire/atelier-exemple-12345", "directory_candidate"),
+                  ("annuaire.lavoixdunord.fr", "/annuaire/ville/ville-exemple/atelier", "directory_candidate"),
+                  ("lesentreprisesdupaysage.fr", "/localiser-un-paysagiste/region/ville-exemple/", "directory_candidate"),
+                  ("toocamp.com", "/france/camping-ville-exemple-v123.html", "directory_candidate"),
+                  ("ille-et-vilaine-tourisme.bzh", "/sejourner/hebergements/campings-saint-malo/", "directory_candidate"),
+                  ("tourismebretagne.com", "/preparer-mon-sejour/ou-dormir/tous-les-hebergements/etablissement-exemple/", "directory_candidate"))
+        for domain, path, selection in routes:
+            for host in (domain, "www." + domain):
+                for cms in ({"name": "WordPress", "state": "detected"}, {"name": None, "state": "unknown"}):
+                    with self.subTest(host=host, path=path, cms=cms):
+                        self.assertEqual(business_selection({"url": "https://" + host + path + "?lang=fr#contact",
+                                                             "title": "Établissement Exemple", "cms": cms}), selection)
+            for host in ("local." + domain, domain + ".etablissement.example", "etablissement-" + domain):
+                with self.subTest(neighbour=host):
+                    self.assertEqual(business_selection({"url": "https://" + host + path,
+                                                         "title": "Établissement Exemple"}), "business_candidate")
+
+    def test_h_wave_rules_keep_roots_other_routes_and_same_paths_on_client_sites(self):
+        domains = ("airbnb.fr", "mapquest.com", "annuaire.lavoixdunord.fr", "lesentreprisesdupaysage.fr",
+                   "toocamp.com", "ille-et-vilaine-tourisme.bzh", "tourismebretagne.com")
+        for domain in domains:
+            for path in ("/", "/contact/", "/notre-etablissement/"):
+                with self.subTest(domain=domain, path=path):
+                    self.assertEqual(business_selection({"url": "https://" + domain + path,
+                                                         "title": "Établissement Exemple"}), "business_candidate")
+        neighbours = ("https://airbnb.fr/rooms-exemple/", "https://airbnb.com/rooms/12345",
+                      "https://mapquest.com/fr/region-non-observee/atelier-exemple-12345",
+                      "https://mapquest.com/fr/nord-est/atelier-exemple-12345",
+                      "https://lavoixdunord.fr/annuaire/ville/atelier/",
+                      "https://annuaire.lavoixdunord.fr/annuaire-exemple/",
+                      "https://lesentreprisesdupaysage.fr/localiser-un-paysagiste-exemple/",
+                      "https://toocamp.com/france/camping-ville-exemple-a123.html",
+                      "https://toocamp.com/espagne/camping-ville-exemple-v123.html",
+                      "https://ille-et-vilaine-tourisme.bzh/sejourner/hebergements/campings-autre-ville/",
+                      "https://tourismebretagne.com/preparer-mon-sejour/ou-dormir/notre-etablissement/",
+                      "https://etablissement.example/rooms/12345",
+                      "https://etablissement.example/fr/nord/atelier-exemple-12345",
+                      "https://etablissement.example/localiser-un-paysagiste/region/ville/",
+                      "https://etablissement.example/france/camping-ville-exemple-v123.html")
+        for url in neighbours:
+            with self.subTest(url=url):
+                self.assertEqual(business_selection({"url": url, "title": "Établissement Exemple"}), "business_candidate")
+
+    def test_h_intermediaries_remain_exact_discoveries_without_being_visited(self):
+        intermediaries = ("https://www.airbnb.fr/rooms/12345?source=search",
+                          "https://www.mapquest.com/fr/nord/atelier-exemple-12345",
+                          "https://annuaire.lavoixdunord.fr/annuaire/ville/ville-exemple/atelier",
+                          "https://www.lesentreprisesdupaysage.fr/localiser-un-paysagiste/region/ville/",
+                          "https://www.toocamp.com/france/camping-ville-exemple-v123.html",
+                          "https://www.ille-et-vilaine-tourisme.bzh/sejourner/hebergements/campings-saint-malo/",
+                          "https://www.tourismebretagne.com/preparer-mon-sejour/ou-dormir/tous-les-hebergements/etablissement/")
+        items = [{"url": url, "title": "Établissement Exemple", "rank": rank}
+                 for rank, url in enumerate((*intermediaries, URL), 1)]
+        batch = self.batch(max_business_pages=1)
+        collector = FakeCollector({URL: pages_for(URL)[URL]})
+        run_business(self.store, batch, BusinessClient(items), collector=collector, progress=lambda _: None)
+        discoveries = self.store.rows("SELECT url,data_json FROM discoveries WHERE batch_id=? ORDER BY id", (batch,))
+        self.assertEqual([row["url"] for row in discoveries], [item["url"] for item in items])
+        self.assertEqual([json.loads(row["data_json"]) for row in discoveries], items)
+        self.assertEqual(collector.calls, [URL])
+        self.assertEqual([target["site"] for target in business_report(self.store, batch)["targets"]], [URL.rstrip("/")])
+        self.assertEqual(self.store.one("SELECT COUNT(*) n FROM relations")["n"], 0)
+        self.assertEqual(self.store.one("SELECT COUNT(*) n FROM claims")["n"], 0)
+
+    def test_h_intermediary_reassessment_preserves_human_choices_and_dated_cms(self):
+        from wp_public_triage.business_review import review_business
+        urls = ("https://www.airbnb.fr/rooms/12345",
+                "https://annuaire.lavoixdunord.fr/annuaire/ville/ville-exemple/atelier",
+                "https://www.lesentreprisesdupaysage.fr/localiser-un-paysagiste/region/ville/", URL)
+        items = [{"url": url, "title": "Établissement Exemple"} for url in urls]
+        pages = {url: html_page(url, '<meta name="generator" content="WordPress 6.9">'
+                                    '<h1>Établissement Exemple</h1><address>12 rue Exemple, Lyon</address>',
+                                fetched_at=now()) for url in urls}
+        batch = self.batch(max_business_pages=1)
+        with patch("wp_public_triage.business.business_selection", return_value="business_candidate"):
+            self.run_fixture(batch, pages=pages, client=BusinessClient(items))
+        prior = business_report(self.store, batch)
+        targets = {target["site"]: target for target in prior["targets"] + prior["excluded_targets"]}
+        accepted = review_business(self.store, targets["https://www.airbnb.fr"]["target_id"], "accepted", "Choix historique conservé")
+        rejected = review_business(self.store, targets["https://annuaire.lavoixdunord.fr"]["target_id"], "rejected", "Fiche de tiers refusée")
+        tables = ("batches", "sites", "organizations", "discoveries", "tasks", "task_edges", "observations",
+                  "business_assessments", "business_reviews", "technical_analyses", "api_calls", "http_calls", "relations", "claims")
+        before = {table: self.store.rows("SELECT * FROM " + table) for table in tables}
+        changes = self.store.db.total_changes
+        report = business_report(self.store, batch)
+        retained = next(target for target in report["targets"] if target["target_id"] == accepted["target_id"])
+        refused = next(target for target in report["excluded_targets"] if target["target_id"] == rejected["target_id"])
+        self.assertEqual(report["selector_version"], "business-selection-7")
+        self.assertEqual((retained["selection_basis"], retained["review"]["decision"]), ("human_accepted", "accepted"))
+        self.assertEqual(refused["review"]["decision"], "rejected")
+        self.assertFalse(retained["automatic_eligible"])
+        self.assertFalse(retained["qualified"])
+        self.assertFalse(refused["automatic_eligible"])
+        self.assertEqual(retained["activity_state"], "observed")
+        self.assertEqual(retained["discoveries"][0]["automatic_selection"], "platform_candidate")
+        self.assertEqual(refused["discoveries"][0]["automatic_selection"], "directory_candidate")
+        self.assertTrue(all(json.loads(row["result_json"])["cms"]["state"] == "detected"
+                            for row in before["technical_analyses"]))
+        self.assertEqual(self.store.db.total_changes, changes)
+        for table, rows in before.items():
+            self.assertEqual(self.store.rows("SELECT * FROM " + table), rows)
+
     def test_tourism_profiles_stay_discoveries_without_becoming_client_sites(self):
         profiles = ("https://www.golfedumorbihan.es/fiche/camping-exemple-es/",
                     "https://www.golfedumorbihan.nl/fiche/camping-exemple-nl/")
@@ -539,7 +645,7 @@ class BusinessPipelineTests(unittest.TestCase):
         report = business_report(self.store, batch)
         retained = next(target for target in report["targets"] if target["target_id"] == accepted["target_id"])
         refused = next(target for target in report["excluded_targets"] if target["target_id"] == rejected["target_id"])
-        self.assertEqual(report["selector_version"], "business-selection-6")
+        self.assertEqual(report["selector_version"], "business-selection-7")
         self.assertEqual((retained["selection_basis"], retained["review"]["decision"]), ("human_accepted", "accepted"))
         self.assertEqual(refused["review"]["decision"], "rejected")
         for target in (retained, refused):
@@ -614,7 +720,7 @@ class BusinessPipelineTests(unittest.TestCase):
         changes = self.store.db.total_changes
 
         report = business_report(self.store, batch)
-        self.assertEqual(report["selector_version"], "business-selection-6")
+        self.assertEqual(report["selector_version"], "business-selection-7")
         self.assertEqual(report["summary"]["candidate_business_sites"], 2)
         self.assertEqual(report["summary"]["automatic_business_sites"], 1)
         self.assertEqual(report["summary"]["human_retained_business_sites"], 1)
@@ -636,7 +742,7 @@ class BusinessPipelineTests(unittest.TestCase):
         self.assertEqual(summary["acceptance"]["qualified_businesses"], 1)
         self.assertEqual(summary["acceptance"]["reviewed_sites"], 0)
         self.assertFalse(summary["acceptance"]["met"])
-        self.assertTrue(all(discovery["automatic_selector_version"] == "business-selection-6"
+        self.assertTrue(all(discovery["automatic_selector_version"] == "business-selection-7"
                             for target in report["targets"] + report["excluded_targets"] for discovery in target["discoveries"]))
         anchors = business_site_anchors(self.store, {**report, "targets": report["targets"] + report["excluded_targets"]})
         preserved_reviews = {anchor["business"]["review"]["id"]: anchor["business"]["review"]
@@ -713,7 +819,7 @@ class BusinessPipelineTests(unittest.TestCase):
         self.assertFalse(excluded["eligible"])
         self.assertEqual(excluded["selection_state"], "excluded")
         self.assertIn("directory_candidate", excluded["exclusion_reason"])
-        self.assertEqual(excluded["selector_version"], "business-selection-6")
+        self.assertEqual(excluded["selector_version"], "business-selection-7")
         self.assertEqual(len(excluded["assessments"]), 1)
         self.assertEqual(excluded["discoveries"][0]["data"]["url"], old_url)
         with self.store.transaction():

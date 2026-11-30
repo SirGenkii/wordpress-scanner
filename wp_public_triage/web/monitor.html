@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Suivi local de la collecte WordPress et des analyses publiques.">
+  <title>Suivi · WP Public Triage</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='10' fill='%23102c3b'/%3E%3Ctext x='7' y='32' font-family='sans-serif' font-size='27' font-weight='700' fill='%2376d5c8'%3Ew.%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/monitor.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <script src="/workspace.js" defer></script>
+  <script src="/monitor.js" defer></script>
+</head>
+<body data-workspace="monitor">
+  <a class="skip-link" href="#main">Aller au suivi</a>
+  <aside class="sidebar" aria-label="Navigation principale">
+    <a class="brand" href="/"><span class="brand-mark">wp.</span><span>Public Triage<span class="brand-sub">DÉCOUVERTE & REVUE</span></span></a>
+    <p class="workspace-label">ESPACE DE TRAVAIL</p>
+    <nav>
+      <a class="nav-link active" href="/monitor" aria-current="page"><span aria-hidden="true">◷</span>Suivi de la collecte</a>
+      <a class="nav-link" href="/corpus"><span aria-hidden="true">▦</span>Corpus de sites</a>
+      <a class="nav-link" href="/#incidents"><span aria-hidden="true">▤</span>Incidents à examiner</a>
+      <a class="nav-link" href="#agents"><span aria-hidden="true">⌘</span>Vue agents</a>
+    </nav>
+    <div class="sidebar-note"><strong>Votre espace local</strong><p>Les observations et les preuves restent dans votre base.</p></div>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div>Outils WordPress <span aria-hidden="true">/</span> <strong>Suivi</strong></div><span class="local-badge">SESSION LOCALE</span></header>
+    <main id="main" tabindex="-1">
+      <div class="page-heading"><div><p class="eyebrow">COLLECTE ET ANALYSE</p><h1>Suivre le travail en cours</h1><p class="intro page-intro">Ce qui tourne, ce qui reste à vérifier et les derniers constats.</p></div><div class="heading-actions"><button id="refresh-monitor" class="button secondary" type="button">Actualiser</button><a class="button primary" href="/#campaigns">Nouvelle campagne</a></div></div>
+      <div class="sync-line"><span id="sync-label">Connexion au suivi local…</span><span id="sync-time"></span></div>
+      <div id="monitor-error" class="error-notice" role="alert" hidden></div>
+
+      <section id="run-banner" class="run-banner tone-neutral" aria-labelledby="run-title" aria-busy="true">
+        <div class="state-symbol" aria-hidden="true"><span></span></div>
+        <div class="run-copy"><p id="run-kicker" class="eyebrow">ÉTAT DU TRAITEMENT</p><h2 id="run-title" aria-live="polite">Lecture de l’état…</h2><p id="run-description">Le suivi lit les informations du collecteur sans lancer de requête de scraping.</p><div id="run-activity" class="run-activity" hidden></div></div>
+        <div class="run-dates"><span>Dernière activité</span><strong id="last-activity">—</strong><small id="checkpoint-time">Point de reprise non renseigné</small></div>
+      </section>
+      <p id="freshness-notice" class="freshness-notice" hidden></p>
+
+      <section class="metrics" aria-label="Progression de la collecte et des contrôles">
+        <article class="metric"><p>Recherches récupérées</p><strong id="search-value">—</strong><div id="search-progress" class="progress-track" hidden><span></span></div><small id="search-note">Recherches reçues, distinctes des sites analysés.</small></article>
+        <article class="metric"><p>Étapes de campagne</p><strong id="steps-value">—</strong><div id="steps-progress" class="progress-track" hidden><span></span></div><small id="steps-note">Recherche, références et qualification.</small></article>
+        <article class="metric"><p>Parcours contrôlés</p><strong id="checked-value">—</strong><div id="checked-progress" class="progress-track" hidden><span></span></div><small id="checked-note">Sites WordPress avec un contrôle public.</small></article>
+        <article class="metric"><p>Anomalies à vérifier</p><strong id="anomaly-value">—</strong><a class="metric-link" href="/#incidents">Ouvrir les dossiers</a><small id="anomaly-note">Constats datés, à confirmer.</small></article>
+      </section>
+      <p id="inventory-date" class="inventory-date">Les compteurs seront accompagnés de leur date de calcul.</p>
+      <details class="path-explanation"><summary>Que signifie « Parcours contrôlés » ?</summary><p>Le collecteur ouvre des pages publiques et suit les liens publiés vers le contact, les devis et les prestations, jusqu’à cinq pages par site. Il relève les erreurs et conserve leur URL et leur date, sans envoyer de formulaire. Un contrôle sans signal ne garantit pas le bon fonctionnement complet du site.</p><p>Vous pouvez <a href="/#campaigns">ajouter une campagne</a> pendant ces contrôles : elle rejoindra la file et partagera le temps du collecteur avec les tâches en cours.</p></details>
+
+      <div class="work-grid">
+        <section class="panel current-panel" aria-labelledby="current-heading"><div class="panel-heading"><div><p class="eyebrow">MAINTENANT</p><h2 id="current-heading">Travail courant</h2></div><span id="current-state" class="tag neutral">En attente d’état</span></div><div id="current-content" class="current-content"><p class="empty-state">Chargement du travail courant…</p></div></section>
+        <section class="panel priority-panel" aria-labelledby="priority-heading"><div class="panel-heading"><div><p class="eyebrow">ANALYSE PRIORITAIRE</p><h2 id="priority-heading">Parcours à examiner</h2></div></div><div id="priority-content" class="current-content"><p class="empty-state">Aucune sélection prioritaire renseignée.</p></div></section>
+      </div>
+
+      <section class="panel" aria-labelledby="waves-heading"><div class="panel-heading"><div><p class="eyebrow">DÉCOUVERTE ET QUALIFICATION</p><h2 id="waves-heading">Avancement des campagnes</h2><p>Récupérer toutes les recherches ne termine pas l’exploration ni les analyses.</p></div><span id="waves-count" class="count-pill">—</span></div><div id="waves-content" class="waves-content"><p class="empty-state">Chargement des campagnes…</p></div></section>
+
+      <div class="review-grid">
+        <section class="panel" aria-labelledby="findings-heading"><div class="panel-heading"><div><p class="eyebrow">À EXAMINER</p><h2 id="findings-heading">Signaux récents à qualifier</h2><p>Signaux automatiques récents, distincts des dossiers classés par priorité.</p></div><a class="text-link" href="/#incidents">Tous les dossiers</a></div><div id="findings-content" class="finding-list"><p class="empty-state">Chargement des signaux…</p></div></section>
+        <section class="panel" aria-labelledby="queue-heading"><div class="panel-heading"><div><p class="eyebrow">FILE PLANIFIÉE</p><h2 id="queue-heading">File de travail</h2><p>Les contrôles et les nouvelles régions alternent.</p></div></div><ol id="queue-content" class="queue-list"><li class="empty-state">Chargement de la file…</li></ol><details id="queue-more" class="queue-expand" hidden><summary id="queue-more-title">Afficher d’autres lots</summary><ol id="queue-more-content" class="queue-list"></ol></details><details id="queue-background" class="queue-expand" hidden><summary id="queue-background-title">Lots en arrière-plan</summary><ol id="queue-background-content" class="queue-list"></ol></details><p id="queue-note" class="section-footnote"></p></section>
+      </div>
+
+      <section id="agents" class="panel agent-panel" aria-labelledby="agents-heading"><div class="panel-heading"><div><p class="eyebrow">SUIVI POUR LES AGENTS</p><h2 id="agents-heading">Lire l’essentiel, approfondir à la demande</h2><p>Un résumé compact et des changements datés évitent de relire les journaux ou tout le corpus.</p></div><a class="button secondary" href="/api/agent/brief" target="_blank" rel="noopener">Voir le résumé JSON</a></div><div class="agent-body"><div><h3>Une lecture courte pour décider</h3><p>Le résumé indique l’état du traitement et les observations qui méritent une analyse. Un curseur permet de demander uniquement les changements depuis la lecture précédente.</p><ol class="agent-steps"><li><a href="/api/agent/queue?limit=5&amp;offset=0" target="_blank" rel="noopener">Lister un petit lot de dossiers existants</a>.</li><li>Lire les détails de l’observation utile avec <code>--details NUMERO_OBSERVATION</code>.</li><li>Suivre ensuite les changements avec un curseur propre à chaque agent.</li></ol></div><div class="agent-command"><label for="agent-queue-command">Commencer une analyse par petit lot</label><div class="command-row"><input id="agent-queue-command" readonly spellcheck="false" value="python3 -m wp_public_triage.agent_watch --db data/triage.sqlite3 --queue --limit 5"><button id="copy-queue-command" class="button secondary" type="button">Copier</button></div><label class="second-command" for="agent-command">Ne lire que les changements suivants</label><div class="command-row"><input id="agent-command" readonly spellcheck="false" value="python3 -m wp_public_triage.agent_watch --db data/triage.sqlite3 --once --cursor-file data/agents/analysis.json"><button id="copy-command" class="button secondary" type="button">Copier</button></div><p id="copy-message" class="copy-message" role="status"></p><a class="text-link" href="/api/agent/brief" target="_blank" rel="noopener">Endpoint : /api/agent/brief</a><details class="agent-wait"><summary>Attendre les changements sans appeler un modèle</summary><code>python3 -m wp_public_triage.agent_watch --db data/triage.sqlite3 --watch --timeout 300 --interval 30 --cursor-file data/agents/analysis.json</code><p>Le script limite l’attente à 300 secondes, sans appel à un modèle. Un délai atteint ne signifie pas que la collecte est terminée.</p></details></div></div></section>
+
+      <footer><strong>WP Public Triage</strong><span>Suivi local en lecture seule · Aucun envoi commercial automatique</span></footer>
+    </main>
+  </div>
+  <dialog id="evidence-dialog" aria-labelledby="evidence-title"><div class="dialog-header"><div><p class="eyebrow">OBSERVATION PUBLIQUE</p><h2 id="evidence-title">Preuve du constat</h2></div><button id="close-evidence" class="icon-button" type="button" aria-label="Fermer la preuve">×</button></div><div id="evidence-content" class="evidence-content"></div></dialog>
+</body>
+</html>

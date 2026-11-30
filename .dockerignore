@@ -1,0 +1,25 @@
+# Allow only the runtime source files referenced explicitly by Dockerfile.
+**
+!requirements-web.txt
+!wp_public_triage/
+!wp_public_triage/*.py
+!wp_public_triage/schema.sql
+!wp_public_triage/web/
+!wp_public_triage/web/*.html
+!wp_public_triage/web/*.css
+!wp_public_triage/web/*.js
+
+# Remain excluded even if a local artefact was put under the asset directory.
+**/.env
+**/.env.*
+**/*.enc
+**/*.key
+**/*.pem
+**/*.htpasswd
+**/*.sqlite*
+**/*.db
+**/*.db-*
+**/private/**
+**/__pycache__/**
+**/*.pyc
+**/*.pyo

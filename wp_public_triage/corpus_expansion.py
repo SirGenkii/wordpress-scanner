@@ -22,6 +22,7 @@ from .storage import BudgetExceeded, Store, dumps, fingerprint, now
 POLICY = "corpus-expansion-1"
 FINISHED = {"complete", "limited"}
 STEP_FINISHED = FINISHED | {"not_observed"}
+BUSINESS_SAMPLE_POLICY = "retrieved-business-sample-1"
 
 
 def _key(plan_id):
@@ -41,6 +42,62 @@ def report(store, plan_id):
     if not row:
         raise ValueError("Plan inconnu")
     return json.loads(row["value"])
+
+
+def _execution_indices(plan):
+    """Move only explicitly selected independent business steps forward.
+
+    Original indices and search/growth dependencies remain stable. Plans without
+    this operational amendment retain their historical order.
+    """
+    natural = list(range(len(plan["steps"])))
+    policy = plan.get("execution_priority")
+    if policy is None:
+        return natural
+    if not isinstance(policy, dict) or policy.get("policy") != BUSINESS_SAMPLE_POLICY:
+        raise ValueError("Politique de comparaison métier invalide")
+    selected = policy.get("business_step_indices")
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= 3
+            or any(type(index) is not int or index not in natural for index in selected)
+            or len(set(selected)) != len(selected)
+            or any(plan["steps"][index]["kind"] != "business" for index in selected)):
+        raise ValueError("La priorité exige de une à trois étapes métier indépendantes")
+    return selected + [index for index in natural if index not in selected]
+
+
+def prioritize_retrieved_business_steps(store, plan_id, indices, *, reason):
+    """Persist a small comparison sample using existing, retrieved paid work.
+
+    The caller holds the normal runner lock. No batch, query or budget is
+    created or changed; the rest of the plan remains scheduled afterwards.
+    """
+    plan = report(store, plan_id)
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
+        raise ValueError("Motif de comparaison métier requis, de 500 caractères au plus")
+    amendment = {"policy": BUSINESS_SAMPLE_POLICY, "business_step_indices": indices,
+                 "reason": reason.strip(), "amended_at": now()}
+    _execution_indices({**plan, "execution_priority": amendment})
+    for index in indices:
+        step = plan["steps"][index]
+        child = step.get("batch_id")
+        if child is None:
+            raise ValueError("La comparaison réutilise uniquement des enfants métier déjà préparés")
+        batch = store.batch(child)
+        if (batch["source"] != "business" or batch["city"].casefold() != step["city"].casefold()
+                or batch["config"].get("activity", "").casefold() != step["activity"].casefold()):
+            raise ValueError("L'enfant métier ne correspond pas au périmètre conservé")
+        retrieved = any(json.loads(row["result_json"]).get("state") == "done"
+                        for row in store.rows("SELECT result_json FROM api_calls WHERE batch_id=? "
+                                              "AND operation='search_result' AND state='done'", (child,)))
+        if not retrieved:
+            raise ValueError("Récupérer les résultats existants avant de prioriser leur analyse")
+    previous = plan.get("execution_priority")
+    if previous and previous.get("policy") == BUSINESS_SAMPLE_POLICY and previous.get("business_step_indices") == indices:
+        return plan
+    plan["execution_priority"] = amendment
+    with store.transaction():
+        _save(store, plan)
+    return plan
 
 
 def create_plan(store, steps, *, max_api_calls=100):
@@ -227,11 +284,13 @@ def run_plan(store, plan_id, *, client=None, progress=print, stop_after_steps=No
     if stop_after_steps is not None and (type(stop_after_steps) is not int or stop_after_steps < 1):
         raise ValueError("stop_after_steps doit être un entier positif")
     plan = report(store, plan_id)
+    indices = _execution_indices(plan)
     if plan["state"] == "complete":
         return plan
     processed = 0
     try:
-        for index, step in enumerate(plan["steps"]):
+        for index in indices:
+            step = plan["steps"][index]
             if step["state"] in STEP_FINISHED:
                 continue
             if stop_after_steps is not None and processed >= stop_after_steps:

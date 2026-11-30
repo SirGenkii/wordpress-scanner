@@ -1,4 +1,4 @@
-"""Bounded, passive triage of one already collected public HTML response.
+"""Bounded passive triage of collected HTML or a narrow plain PHP response.
 
 Messages are observations, never proof of compromise or of working CSS/JS.
 Nothing is fetched, rendered or executed. Editorial/quoted messages and ordinary
@@ -8,12 +8,12 @@ from __future__ import annotations
 
 from html.parser import HTMLParser
 import re
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from .technology import analyze_observation
 
 
-FRONT_ANALYZER_VERSION = "front-7"
+FRONT_ANALYZER_VERSION = "front-8"
 MAX_CHARS = 1024 * 1024
 MAX_NODES = 20000
 MAX_DEPTH = 256
@@ -34,6 +34,14 @@ _EDITORIAL_CLASS = re.compile(r"(?:^|[\s_-])(?:testimonial[s]?|t[ée]moignage[s]
 _PHP_EDITORIAL_CLASS = re.compile(r"(?:^|[\s_-])(?:questions?|answers?|dwqa|type-post)(?:$|[\s_-])", re.I)
 _PHP_EDITORIAL_SCHEMA = re.compile(r"https?://(?:www\.)?schema\.org/(?:Question|QAPage|Answer|DiscussionForumPosting|Article|BlogPosting|NewsArticle)/?", re.I)
 _EDITORIAL_TITLE = re.compile(r"\b(?:comment|how\s+to|tutorial|tutoriel|guide|documentation|r[ée]soudre|corriger|fix(?:ing)?|troubleshoot(?:ing)?)\b", re.I)
+_SOURCE_DOWNLOAD_PATH = re.compile(r"(?:^|/)(?:docs?|documentation|downloads?|examples?|samples?|snippets?|tutorials?|tutoriels?|guides?|tests?|fixtures?|logs?)(?:/|[-_.]|$)", re.I)
+_SOURCE_PHP_STRUCTURES = (
+    ("include_or_require", re.compile(r"\b(?:require|include)(?:_once)?\b\s*(?:\(|[\"'$\\]|__DIR__\b|__FILE__\b|ABSPATH\b)", re.I)),
+    ("variable_assignment", re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*\s*=(?!=)")),
+    ("constant_definition", re.compile(r"\bdefine\s*\(\s*['\"]", re.I)),
+    ("function_declaration", re.compile(r"\bfunction\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*\{", re.I)),
+    ("control_structure", re.compile(r"\b(?:if|foreach|while)\s*\([^;{}]*\)\s*\{", re.I)),
+)
 _DB_ERROR = re.compile(r"\berror establishing (?:a )?database connection\b|\berreur (?:lors de (?:la )?connexion|de connexion) [àa] la base de donn[ée]es\b", re.I)
 _CRITICAL_ERROR = re.compile(r"\bthere has been a critical error on (?:this|your) website\b|\bune erreur critique est survenue sur (?:ce|votre) site\b|\bil y a eu une erreur critique sur (?:ce|votre) site\b", re.I)
 _PHP_ERROR = re.compile(r"\b(?:PHP\s+)?(?:fatal error|recoverable fatal error|parse error)\s*:|\b(?:PHP\s+)?Warning\s*:.{0,500}?\bin\s+(?:/|[A-Z]:[\\/]).{0,300}?\bon line\s+\d+", re.I)
@@ -369,6 +377,45 @@ def critical_assets(page, max_assets=2):
     return candidates
 
 
+def _plain_php_source(page):
+    """Recognise a narrow raw script response without retaining its contents.
+
+    Public code downloads and examples are intentionally excluded. This is a
+    configuration-review signal, not proof that a script was meant to execute.
+    Credentials or arbitrary source snippets never enter the evidence object.
+    """
+    if ((page.get("content_type") or "").split(";", 1)[0].strip().lower() != "text/plain"
+            or re.search(r"\battachment\b", str(page.get("content_disposition", "")), re.I)):
+        return None
+    text = page.get("text")
+    if not isinstance(text, str) or not 24 <= len(text) <= MAX_CHARS or not re.match(r"^\ufeff?\s*<\?php(?:\s|$)", text, re.I):
+        return None
+    try:
+        source_url = page.get("final_url") or page.get("requested_url") or ""
+        if not isinstance(source_url, str) or len(source_url) > 4096 or any(char.isspace() for char in source_url):
+            return None
+        parsed = urlsplit(source_url)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username or parsed.password or parsed.port not in {None, 80, 443}
+                or (parsed.path not in {"", "/"} and not parsed.path.lower().endswith(".php"))
+                or _SOURCE_DOWNLOAD_PATH.search(parsed.path)
+                or any(key.lower() in {"download", "raw", "source", "view-source", "attachment", "file"}
+                       for key, _ in parse_qsl(parsed.query, keep_blank_values=True))):
+            return None
+    except (ValueError, TypeError):
+        return None
+    # A lone PHP tag, quoted HTML sample or malformed server transcript is not
+    # enough. Remove comments before corroborating independent PHP structures.
+    syntax = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    syntax = re.sub(r"(?m)^\s*(?://|\#)[^\r\n]*", "", syntax)
+    structures = [name for name, pattern in _SOURCE_PHP_STRUCTURES if pattern.search(syntax)]
+    if len(structures) < 2 or syntax.count(";") < 2:
+        return None
+    return {"kind": "raw_php_response_structure", "locator": "response/body/php_prologue",
+            "value": "Balise PHP en prologue et structures syntaxiques corroborées dans une réponse text/plain ; source omise.",
+            "structures": structures}
+
+
 def analyze_front(page):
     """Describe visible message evidence from one collected response, without I/O.
 
@@ -403,6 +450,20 @@ def analyze_front(page):
         elif status in {404, 410}:
             finding("http_page_missing", "availability", f"Cette URL répond HTTP {status} ; cela ne détermine pas l'état des autres pages du site.", [_evidence("http_status", "response/status", status)])
         triage.update(state="needs_review" if result["findings"] else "unknown", reasons=[item["code"] for item in result["findings"]] or [public["reason"]])
+        return result
+    # The CMS parser intentionally does not interpret text/plain. A complete
+    # received plain script can still support this separate front observation.
+    source_evidence = (_plain_php_source(page)
+                       if status == 200 and public["state"] == "unsupported"
+                       and not any(page.get(key) for key in ("error", "external_redirect", "compressed", "raw_expired", "truncated", "challenge"))
+                       else None)
+    if source_evidence:
+        public.update(state="observable_source", reason="Source PHP text/plain reçue ; document HTML non observé", coverage="complete")
+        finding("php_source_exposed", "runtime_error",
+                "Source PHP reçue en clair ; exécution attendue et configuration à vérifier, publication volontaire possible.",
+                [source_evidence], confidence="weak")
+        triage.update(state="needs_review", reasons=["php_source_exposed"])
+        result["limitations"].append("Le contenu source et ses éventuels identifiants sont omis des preuves structurées ; aucun code exécuté.")
         return result
     if public["state"] != "observable":
         triage["reasons"] = [public["reason"]]

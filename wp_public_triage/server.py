@@ -31,7 +31,12 @@ class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, db_path, port=8765, *, process_factory=None):
+    def __init__(self, db_path, port=8765, *, process_factory=None, host="127.0.0.1", public_url=None, http_auth=None):
+        from .production_auth import public_origin, auth_users
+        self.public_origin = public_origin(public_url)
+        self.auth_users = auth_users(http_auth)
+        if host not in {"127.0.0.1", "localhost", "::1"} and (not self.public_origin or not self.auth_users):
+            raise ValueError("L'écoute publique exige une origine HTTPS et une protection htpasswd configurées")
         self.db_path = Path(db_path).resolve()
         self.process_factory = process_factory if process_factory is not None else subprocess.Popen
         self.csrf_token = secrets.token_urlsafe(32)
@@ -41,9 +46,35 @@ class ReviewServer(ThreadingHTTPServer):
         self.job_thread = None
         self.job_process = None
         self.job = None
-        super().__init__(("127.0.0.1", port), Handler)
+        self.request_slots = threading.BoundedSemaphore(32)
+        super().__init__((host, port), Handler)
         self.port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        self.origins = {"http://" + value for value in self.hosts}
+        if self.public_origin:
+            self.hosts.add(urlsplit(self.public_origin).netloc)
+            self.origins.add(self.public_origin)
+
+    def get_request(self):
+        request, address = super().get_request()
+        request.settimeout(15)
+        return request, address
+
+    def process_request(self, request, client_address):
+        if not self.request_slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.request_slots.release()
 
     @property
     def busy(self):
@@ -204,17 +235,23 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _send(self, status, body, content_type="application/json; charset=utf-8", attachment=None,
-              content_security_policy=None):
+              content_security_policy=None, etag=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False)
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if status != 304:
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
+        if self.server.public_origin:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header("Content-Security-Policy", content_security_policy or "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
@@ -223,12 +260,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _local_request(self):
         host = self.headers.get("Host", "")
-        if host not in self.server.hosts:
+        if len(self.headers.get_all("Host", [])) != 1 or host not in self.server.hosts:
             self._send(403, {"error": "Accès local uniquement"})
             return False
         origin = self.headers.get("Origin")
-        if origin and origin != "http://" + host:
+        expected_origin = self.server.public_origin if self.server.public_origin and host == urlsplit(self.server.public_origin).netloc else "http://" + host
+        if origin and origin != expected_origin:
             self._send(403, {"error": "Origine non autorisée"})
+            return False
+        from .production_auth import authenticated
+        if urlsplit(self.path).path != "/healthz" and not authenticated(self.headers.get("Authorization"), self.server.auth_users):
+            body = b'{"error":"Authentification requise"}'
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("WWW-Authenticate", 'Basic realm="WP Public Triage", charset="UTF-8"')
+            self.end_headers()
+            self.wfile.write(body)
             return False
         return True
 
@@ -239,10 +288,35 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(parsed.query)
         batch_id = params.get("batch", [None])[0]
         try:
-            static = {"/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"), "/app.js": ("app.js", "text/javascript")}
+            if parsed.path == "/healthz":
+                return self._send(200, {"ok": True})
+            static = {"/": ("console.html", "text/html"), "/manage": ("console.html", "text/html"),
+                      "/console.css": ("console.css", "text/css"), "/console.js": ("console.js", "text/javascript"),
+                      "/workspace.css": ("workspace.css", "text/css"), "/workspace.js": ("workspace.js", "text/javascript"),
+                      "/corpus": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"), "/app.js": ("app.js", "text/javascript"),
+                      "/monitor": ("monitor.html", "text/html"), "/monitor/": ("monitor.html", "text/html"),
+                      "/monitor.css": ("monitor.css", "text/css"), "/monitor.js": ("monitor.js", "text/javascript")}
             if parsed.path in static:
                 name, mime = static[parsed.path]
                 return self._send(200, Path(__file__).with_name("web").joinpath(name).read_bytes(), mime + "; charset=utf-8")
+            if parsed.path == "/api/manage/exports/download":
+                from .analysis_export import open_download
+                export_id = params.get("id", [""])[0]
+                with open_download(self.server.db_path, export_id) as (stream, metadata):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+                    self.send_header("Content-Disposition", 'attachment; filename="wp-analysis-' + export_id + '.zip"')
+                    self.send_header("Cache-Control", "private, no-store")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
+                    self.end_headers()
+                    try:
+                        while chunk := stream.read(65536):
+                            self.wfile.write(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        self.close_connection = True
+                return
             if parsed.path in {"/reports/anomalies", "/reports/repairs"}:
                 base = self.server.db_path.parent
                 folder = "repairs" if parsed.path == "/reports/repairs" else "anomalies"
@@ -253,10 +327,61 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, report.read_bytes(), "text/html; charset=utf-8",
                                   content_security_policy="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
             with Store(self.server.db_path, readonly=True) as store:
+                if parsed.path.startswith("/api/manage/"):
+                    from .management import list_jobs, list_campaigns, list_exports
+                    from .provider_settings import provider_status, limit_status
+                    from .incident_priorities import incident_catalog
+                    if parsed.path == "/api/manage/bootstrap":
+                        from .monitoring import monitor_snapshot
+                        return self._send(200, {"csrf_token": self.server.csrf_token,
+                            "engine": {"worker_managed": hasattr(self.server, "managed_worker"),
+                                "worker_running": bool(getattr(self.server, "managed_worker", None) and self.server.managed_worker.poll() is None)},
+                            "monitor": monitor_snapshot(store),
+                            "settings": {"providers": provider_status(self.server.db_path), "limits": limit_status(store)},
+                            "jobs": list_jobs(store)["jobs"], "campaigns": list_campaigns(store)["campaigns"],
+                            "exports": list_exports(store)["exports"], "incidents": incident_catalog(store, limit=20)})
+                    if parsed.path == "/api/manage/settings":
+                        return self._send(200, {"providers": provider_status(self.server.db_path), "limits": limit_status(store)})
+                    if parsed.path == "/api/manage/jobs":
+                        return self._send(200, list_jobs(store))
+                    if parsed.path == "/api/manage/campaigns":
+                        return self._send(200, list_campaigns(store))
+                    if parsed.path == "/api/manage/exports":
+                        return self._send(200, list_exports(store))
+                    if parsed.path == "/api/manage/incidents":
+                        return self._send(200, incident_catalog(store, group=params.get("group", ["all"])[0],
+                            limit=int(params.get("limit", ["20"])[0]), offset=int(params.get("offset", ["0"])[0])))
+                if parsed.path == "/api/monitor":
+                    from .monitoring import monitor_snapshot
+                    state = monitor_snapshot(store)
+                    tag = '"' + state["revision"] + '"'
+                    if self.headers.get("If-None-Match") == tag:
+                        return self._send(304, b"", etag=tag)
+                    return self._send(200, state, etag=tag)
+                if parsed.path == "/api/agent/brief":
+                    from .monitoring import agent_brief
+                    brief = agent_brief(store, cursor=params.get("cursor", [None])[0],
+                                        limit=int(params.get("limit", ["5"])[0]))
+                    return self._send(200, json.dumps(brief, ensure_ascii=False, separators=(",", ":")))
+                if parsed.path == "/api/agent/queue":
+                    from .monitoring import review_queue
+                    queue = review_queue(store, limit=int(params.get("limit", ["5"])[0]),
+                                         offset=int(params.get("offset", ["0"])[0]))
+                    return self._send(200, json.dumps(queue, ensure_ascii=False, separators=(",", ":")))
+                if parsed.path == "/api/monitor/observation":
+                    from .monitoring import observation_detail
+                    observation_id = int(params.get("id", ["0"])[0])
+                    if not 1 <= observation_id <= 2 ** 63 - 1:
+                        raise ValueError("Observation invalide")
+                    return self._send(200, observation_detail(store, observation_id))
                 if parsed.path == "/api/revision":
                     return self._send(200, {"revision": revision(store), "busy": self.server.busy})
                 if parsed.path == "/api/state":
-                    state = snapshot(store, batch_id)
+                    if params.get("view", [""])[0] == "compact":
+                        from .dashboard import compact_snapshot
+                        state = compact_snapshot(store, batch_id)
+                    else:
+                        state = snapshot(store, batch_id)
                     state.update(csrf_token=self.server.csrf_token, busy=self.server.busy, job=self.server.job)
                     return self._send(200, state)
                 if parsed.path == "/api/site":
@@ -292,6 +417,29 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("Objet JSON requis")
             path = urlsplit(self.path).path
+            if path == "/api/manage/settings/providers":
+                from .provider_settings import save_provider
+                return self._send(200, {"ok": True, "providers": save_provider(self.server.db_path, data)})
+            if path.startswith("/api/manage/"):
+                from .management import create_campaign, create_recheck, create_export, job_action, enqueue_existing_campaign
+                from .provider_settings import set_limits, limit_status
+                with Store(self.server.db_path) as store:
+                    if path == "/api/manage/campaigns":
+                        result = create_campaign(store, data)
+                    elif path == "/api/manage/campaigns/resume":
+                        result = enqueue_existing_campaign(store, data["campaign_id"])
+                    elif path == "/api/manage/recheck":
+                        result = create_recheck(store, data)
+                    elif path == "/api/manage/exports":
+                        result = create_export(store, data)
+                    elif path == "/api/manage/jobs/action":
+                        result = job_action(store, data["id"], data["action"])
+                    elif path == "/api/manage/settings/limits":
+                        set_limits(store, data)
+                        return self._send(200, {"ok": True, "limits": limit_status(store)})
+                    else:
+                        return self._send(404, {"error": "Action inconnue"})
+                return self._send(202, {"ok": True, "result": result})
             if path in {"/api/refresh", "/api/inspect", "/api/render", "/api/refresh/resume"}:
                 batch_id = data["batch_id"]
                 if not isinstance(batch_id, str):

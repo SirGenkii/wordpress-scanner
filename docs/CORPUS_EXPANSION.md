@@ -56,6 +56,23 @@ au quota existant de **40 sites clients observés** ; le backlog reste conservé
 Les anciennes campagnes adoptées gardent leurs bornes d'origine. Les contrôles
 DNS/IP, TLS, robots, redirections et taille restent ceux du socle existant.
 
+### Comparer tôt un canal déjà engagé
+
+Depuis le 30 novembre, `prioritize_retrieved_business_steps` peut enregistrer,
+sous le verrou habituel du collecteur, une priorité sur une à trois étapes
+entreprises indépendantes d'un plan. Leurs enfants doivent déjà exister avec
+le même métier et la même ville, et leurs résultats de recherche doivent avoir
+été récupérés. Le motif et la date sont conservés dans `execution_priority`.
+Ce choix local permet d'évaluer un petit échantillon avant la fin de toutes les
+références d'agences ; il n'ajoute ni requête, ni enfant, ni droit budgétaire.
+
+Les indices de la liste d'origine et les liens `from_step` restent inchangés.
+Après l'échantillon, l'exécution reprend les étapes restantes dans leur ordre
+initial. Une reprise retrouve les mêmes enfants ; un enfant en erreur
+fournisseur conserve son comportement bloquant. Sans amendement explicite,
+l'ordre historique s'applique. Le [bilan de rendement](SMART_PROSPECTING.md#rendement-et-ordre-de-travail--audit-du-30-novembre)
+décrit l'essai opérationnel et ses limites.
+
 Après collecte, la qualification conserve CMS, preuves techniques et signaux HTML
 datés. Le rapport complet et les sous-listes s'exportent avec :
 

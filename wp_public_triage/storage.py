@@ -204,6 +204,8 @@ class Store:
     def check_api_cost(self, batch_id, additional_microusd):
         if type(additional_microusd) is not int or additional_microusd < 0:
             raise ValueError("Réservation de coût invalide")
+        from .provider_settings import check_operator_api
+        check_operator_api(self, additional_microusd)
         policy = self.api_budget_status()
         if policy.get('budget_mode') == 'provider_account':
             # This is a preflight for one finite submission group. Aggregate
@@ -216,9 +218,21 @@ class Store:
             raise BudgetExceeded("Plafond API persistant atteint")
 
     def api_call_limit(self, batch_id):
-        limit = self.batch(batch_id)["config"].get("max_api_calls", MAX_API_CALLS)
+        config = self.batch(batch_id)["config"]
+        limit = config.get("max_api_calls", MAX_API_CALLS)
         if type(limit) is not int or not 1 <= limit <= HARD_MAX_API_CALLS:
             raise ValueError("Limite d'appels API invalide")
+        if "managed_campaign_id" in config or "managed_api_call_allowance" in config:
+            group = config.get("managed_campaign_id")
+            allowance = config.get("managed_api_call_allowance")
+            if (not isinstance(group, str) or len(group) != 12 or any(c not in "0123456789abcdef" for c in group)
+                    or type(allowance) is not int or not 1 <= allowance <= HARD_MAX_API_CALLS):
+                raise ValueError("Quota de campagne gérée invalide")
+            used = self.one("SELECT COUNT(*) n FROM api_calls WHERE batch_id IN "
+                            "(SELECT id FROM batches WHERE json_extract(config_json,'$.managed_campaign_id')=?)", (group,))["n"]
+            # Existing preflights compare against the lifetime ledger. Return a
+            # compatible absolute threshold without resetting that ledger.
+            return self.api_totals()["calls"] + max(0, allowance - used)
         return limit
 
     def reserve_api(self, batch_id, operation, query, estimate):
@@ -228,6 +242,8 @@ class Store:
                                 (batch_id, operation, query))
             if existing:
                 return existing, False
+            from .provider_settings import check_operator_api
+            check_operator_api(self, reserve, new_call=True)
             totals = self.api_totals()
             if totals["calls"] >= self.api_call_limit(batch_id):
                 raise BudgetExceeded("Plafond API persistant atteint")

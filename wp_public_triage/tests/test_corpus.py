@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from wp_public_triage.business import business_configuration
 from wp_public_triage.business_review import review_business
-from wp_public_triage.corpus import corpus_site_detail, corpus_snapshot
+from wp_public_triage.corpus import _summary_observations, corpus_site_detail, corpus_snapshot
 from wp_public_triage.pipeline import configuration
 from wp_public_triage.review import add_note, add_to_list, create_list
 from wp_public_triage.storage import Store, dumps
@@ -219,6 +219,75 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(site["observation_id"], independent)
         self.assertEqual(site["cms"]["state"], "unknown")
         self.assertEqual(site["public_state"]["state"], "not_analyzed")
+
+    def test_summary_skips_origin_reads_for_analyzed_unobserved_and_unprovable_rows(self):
+        rows = [
+            {"observation_id": 1, "url": CLIENT, "observed_at": EARLY,
+             "observation_sha256": "same", "result": {"analysis": "origin"}},
+            {"observation_id": 2, "url": CLIENT, "observed_at": EARLY,
+             "observation_sha256": "same", "result": {"analysis": "copy"}},
+            {"observation_id": None, "result": None, "observation_sha256": None},
+            {"observation_id": 3, "result": None, "observation_sha256": ""},
+        ]
+        with patch.object(self.store, "rows", side_effect=AssertionError("No global observation scan")), \
+             patch.object(self.store, "one", side_effect=AssertionError("No raw lookup needed")):
+            summary = _summary_observations(self.store, rows)
+        self.assertEqual(summary, rows)
+        self.assertTrue(all(left is right for left, right in zip(summary, rows)))
+        self.assertTrue(all("duplicate_cached_observation_of" not in row for row in rows))
+
+    def test_summary_resolves_proven_cache_chain_with_primary_key_lookups_only(self):
+        agency = self.agency()
+        ids = [self.observation(self.batch(), agency, CLIENT) for _ in range(3)]
+        for copy, origin in zip(ids[1:], ids):
+            with self.store.transaction():
+                self.store.db.execute("UPDATE observations SET page_json=json_set(page_json,'$.reused_observation_id',?) WHERE id=?",
+                                      (origin, copy))
+        rows = [{"observation_id": observation, "url": CLIENT, "observed_at": EARLY,
+                 "observation_sha256": "synthetic", "result": {"analysis": "original"} if index == 0 else None}
+                for index, observation in enumerate(ids)]
+        with patch.object(self.store, "rows", side_effect=AssertionError("No global observation scan")), \
+             patch.object(self.store, "one", wraps=self.store.one) as lookup:
+            summary = _summary_observations(self.store, rows)
+        self.assertEqual(summary, [rows[0]])
+        self.assertEqual([row["duplicate_cached_observation_of"] for row in rows[1:]], [ids[0], ids[0]])
+        self.assertEqual(lookup.call_count, 2)
+        self.assertEqual({call.args[1] for call in lookup.call_args_list}, {(ids[1],), (ids[2],)})
+        self.assertTrue(all("WHERE id=?" in call.args[0] for call in lookup.call_args_list))
+        self.assertTrue(all(row["result"] is None for row in rows[1:]))
+
+    def test_summary_preserves_unanalyzed_cycles_and_missing_origins(self):
+        agency = self.agency()
+        ids = [self.observation(self.batch(), agency, CLIENT) for _ in range(3)]
+        for copy, origin in [(ids[0], ids[1]), (ids[1], ids[0]), (ids[2], 999999)]:
+            with self.store.transaction():
+                self.store.db.execute("UPDATE observations SET page_json=json_set(page_json,'$.reused_observation_id',?) WHERE id=?",
+                                      (origin, copy))
+        rows = [{"observation_id": observation, "url": CLIENT, "observed_at": EARLY,
+                 "observation_sha256": "synthetic", "result": None} for observation in ids]
+        with patch.object(self.store, "rows", side_effect=AssertionError("No global observation scan")), \
+             patch.object(self.store, "one", wraps=self.store.one) as lookup:
+            summary = _summary_observations(self.store, rows)
+        self.assertEqual(summary, rows)
+        self.assertEqual(lookup.call_count, 3)
+        self.assertTrue(all("duplicate_cached_observation_of" not in row for row in rows))
+
+    def test_summary_never_borrows_across_url_date_or_hash_mismatch(self):
+        agency = self.agency()
+        origin = self.observation(self.batch(), agency, CLIENT)
+        copy = self.observation(self.batch(), agency, CLIENT)
+        with self.store.transaction():
+            self.store.db.execute("UPDATE observations SET page_json=json_set(page_json,'$.reused_observation_id',?) WHERE id=?",
+                                  (origin, copy))
+        original = {"observation_id": origin, "url": CLIENT, "observed_at": EARLY,
+                    "observation_sha256": "synthetic", "result": {"analysis": "original"}}
+        for mismatch in [{"url": "https://other.example/"}, {"observed_at": LATE},
+                         {"observation_sha256": "different"}, {"observation_sha256": None}]:
+            with self.subTest(mismatch=mismatch):
+                unproven = {**original, "observation_id": copy, "result": None, **mismatch}
+                summary = _summary_observations(self.store, [original, unproven])
+                self.assertEqual(summary, [original, unproven])
+                self.assertNotIn("duplicate_cached_observation_of", unproven)
 
     def test_new_http_failure_preserves_dated_wordpress_history_without_current_detection(self):
         first, second = self.batch(), self.batch(source="front_check")

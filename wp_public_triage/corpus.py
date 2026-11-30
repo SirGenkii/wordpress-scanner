@@ -94,18 +94,32 @@ def _summary_observations(store, observations):
     réutilisation explicites, avec mêmes URL, date et empreinte, sont éligibles.
     L'observation source et l'analyse gardent leurs propres identifiants.
     """
-    origins = {row["id"]: row["origin"] for row in store.rows("""
-        SELECT id,json_extract(page_json,'$.reused_observation_id') AS origin
-        FROM observations WHERE json_extract(page_json,'$.reused_observation_id') IS NOT NULL
-    """)}
+    # Le HTML brut peut occuper plusieurs gigaoctets. Résoudre uniquement les
+    # copies sans analyse, par leur clé primaire, au lieu de scanner tous les
+    # corps conservés à chaque lecture du corpus. Le cache inclut les absences.
+    origins = {}
+
+    def origin_id(observation_id):
+        if observation_id not in origins:
+            saved = store.one("""SELECT json_extract(page_json,'$.reused_observation_id') AS origin
+                                 FROM observations WHERE id=?""", (observation_id,))
+            origins[observation_id] = saved["origin"] if saved else None
+        return origins[observation_id]
+
     by_id = {row["observation_id"]: row for row in observations if row["observation_id"] is not None}
     result = []
     for row in observations:
+        if row.get("result") is not None or not row.get("observation_sha256"):
+            result.append(row)
+            continue
         source = row
         visited = set()
-        while source.get("observation_id") in origins and source.get("observation_id") not in visited:
+        while source.get("observation_id") is not None and source["observation_id"] not in visited:
+            reused_id = origin_id(source["observation_id"])
+            if reused_id is None:
+                break
             visited.add(source["observation_id"])
-            origin = by_id.get(origins[source["observation_id"]])
+            origin = by_id.get(reused_id)
             if not origin or any(row.get(key) != origin.get(key) for key in ("url", "observed_at", "observation_sha256")) or not row.get("observation_sha256"):
                 break
             source = origin
