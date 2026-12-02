@@ -70,7 +70,7 @@ def site_key(url):
 
 
 class Store:
-    def __init__(self, path, *, readonly=False):
+    def __init__(self, path, *, readonly=False, maintenance=True):
         """Ouvrir le corpus, sans initialisation ni purge pour une lecture seule.
 
         Les lecteurs d'une base vivante utilisent le WAL normal : ``immutable``
@@ -89,13 +89,13 @@ class Store:
             self.db.execute("PRAGMA foreign_keys=ON")
             if readonly:
                 self.db.execute("PRAGMA query_only=ON")
-            else:
+            elif maintenance:
                 self.db.execute("PRAGMA journal_mode=WAL")
                 self.db.executescript(Path(__file__).with_name("schema.sql").read_text())
             version = self.db.execute("SELECT value FROM metadata WHERE key='schema_version'").fetchone()
             if version is None or version[0] != "1":
                 raise ValueError("Version de base non prise en charge")
-            if not readonly:
+            if not readonly and maintenance:
                 self.purge_raw()
         except BaseException:
             self.close()

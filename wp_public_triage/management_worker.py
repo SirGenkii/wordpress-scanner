@@ -42,16 +42,20 @@ def _new_campaign(store, job):
     from .business import business_configuration
     from .campaigns import campaign_configuration
     from .corpus_expansion import POLICY, _save as save_plan
-    from .management import _limits
+    from .management import _limit_ceiling
     if job.get("campaign_id"):
         return job["campaign_id"]
     payload = job["payload"]
-    ceiling = _limits(store)
+    ceiling = _limit_ceiling(store)
     limits = {key: min(value, ceiling[key]) for key, value in payload["limits"].items()}
     campaign_id = job["id"][:12]
     if store.one("SELECT key FROM metadata WHERE key=?", ("corpus_expansion:" + campaign_id,)):
         raise ValueError("Collision d'identifiant de campagne")
     plan = {"id": campaign_id, "policy": POLICY, "managed_job_id": job["id"],
+            "discovery_channel": payload["channel"], "discovery_profile": payload.get("profile"),
+            "discovery_provider": payload.get("provider", "dataforseo"),
+            "discovery_category": payload.get("category"), "discovery_technology": payload.get("technology"),
+            "discovery_result_limit": payload.get("result_limit"),
             "created_at": now(), "state": "pending", "max_api_calls": limits["max_api_calls"],
             "max_cost_usd": "0.1", "baseline": {
                 "site_ids": [row["id"] for row in store.db.execute("SELECT id FROM sites ORDER BY id")],
@@ -61,7 +65,20 @@ def _new_campaign(store, job):
         for selected in payload["steps"]:
             step = {**selected, "batch_id": None, "state": "pending"}
             if step["kind"] in {"search", "business"}:
-                if step["kind"] == "search":
+                if selected.get("database_request") is not None:
+                    from .database_discovery import database_discovery_configuration
+                    config = database_discovery_configuration(**selected["database_request"], max_api_calls=limits["max_api_calls"])
+                    if step["city"] != config["city"] or step["activity"] != config["activity"]:
+                        raise ValueError("La source et le contexte du lot sont incohérents")
+                    step["database_contract"] = config["database_discovery_kind"]
+                    source = "business"
+                elif selected.get("discovery_request") is not None:
+                    from .discovery_profiles import discovery_profile_configuration
+                    config = discovery_profile_configuration(selected["discovery_request"], max_api_calls=limits["max_api_calls"])
+                    if step["city"] != config["city"] or step["activity"] != config["activity"]:
+                        raise ValueError("Le profil et le contexte du lot sont incohérents")
+                    source = "business"
+                elif step["kind"] == "search":
                     config = campaign_configuration(step["cities"], max_api_calls=limits["max_api_calls"])
                     source = "dataforseo"
                 else:
@@ -69,6 +86,15 @@ def _new_campaign(store, job):
                     config.update(queries=[f"{config['activity']} {config['city']} site officiel"],
                                   business_query_policy="own-site-suffix-1", poll_seconds=60)
                     source = "business"
+                if step.get("provider") == "firecrawl":
+                    result_limit = step["result_limit"]
+                    config.update(search_provider="firecrawl", firecrawl_result_limit=result_limit)
+                    if step["kind"] == "search":
+                        query = f"agence WordPress réalisations {config['city']}"
+                        config.update(queries=[query], search_city_by_query={query: config["city"]})
+                        source = "firecrawl"
+                    else:
+                        config["max_businesses"] = min(50, result_limit)
                 for key in ("max_gets", "max_seconds", "task_seconds"):
                     config[key] = min(config[key], limits[key])
                 config.update(managed_campaign_id=campaign_id,
@@ -112,8 +138,8 @@ def _recheck(store, job, progress):
     child = job.get("batch_id")
     mode = job["payload"]["mode"]
     if child is None:
-        from .management import _limits
-        ceiling = _limits(store)
+        from .management import _limit_ceiling
+        ceiling = _limit_ceiling(store)
         limits = {key: min(value, ceiling[key]) for key, value in job["payload"]["limits"].items()}
         with store.transaction():
             # A source-only agency is not a client. A savepoint ensures a failed
@@ -234,13 +260,218 @@ def _run_source_entry(store, batch_id, progress):
     return {"state": state, "batch_id": batch_id}
 
 
+def _campaign_source_site_ids(store, source_batch_ids):
+    """Active clients explicitly published by this discovery plan, never all WP."""
+    if not source_batch_ids:
+        return set()
+    marks = ",".join("?" for _ in source_batch_ids)
+    selected = {row["site_id"] for row in store.rows("""SELECT DISTINCT r.site_id
+        FROM claims c JOIN relations r ON r.id=c.relation_id
+        JOIN observations o ON o.id=c.observation_id JOIN tasks t ON t.id=o.task_id
+        WHERE t.batch_id IN (""" + marks + """) AND r.site_id IS NOT NULL
+        AND COALESCE((SELECT a.state FROM claim_assessments a WHERE a.claim_id=c.id
+                      ORDER BY a.id DESC LIMIT 1),'active')='active'
+        AND COALESCE((SELECT v.decision FROM reviews v WHERE v.relation_id=r.id
+                      ORDER BY v.id DESC LIMIT 1),'not_reviewed')!='rejected'""", source_batch_ids)}
+    from .business import business_report
+    for batch_id in source_batch_ids:
+        if store.batch(batch_id)["source"] != "business":
+            continue
+        for target in business_report(store, batch_id)["targets"]:
+            if (target.get("review") or {}).get("decision") != "rejected":
+                selected.add(target["site_id"])
+    return selected
+
+
+def _campaign_path_outcome(job, *, inventory_summary=None):
+    campaigns = job.get("path_campaigns", [])
+    finished = sum(item["state"] in DONE for item in campaigns)
+    bounded = job.get("discovery_summary", {}).get("discovery_limited", False)
+    state = ("paused" if finished < len(campaigns) else
+             "limited" if bounded or any(item["state"] == "limited" for item in campaigns) else "complete")
+    outcome = {**job.get("discovery_summary", {}), "state": state, "phase": "checking_paths",
+               "campaign_id": job["campaign_id"], "path_sites": len(job.get("path_site_ids", [])),
+               "path_campaigns_finished": finished, "path_campaigns_total": len(campaigns)}
+    if not campaigns:
+        outcome["path_note"] = "Aucun WordPress éligible issu des provenances de cette campagne à contrôler"
+    if inventory_summary is not None:
+        outcome["inventory_summary"] = inventory_summary
+    return outcome
+
+
+def _initialize_campaign_paths(store, job, discovery, inventory):
+    """Freeze a proved finite selection, with atomic durable parent pointers."""
+    from .anomaly_campaign import _create_campaign_from_inventory, _load, _save as save_paths
+    from .management import _limit_ceiling
+    if "path_campaigns" in job:
+        return _campaign_path_outcome(job, inventory_summary=inventory["summary"])
+    source_batch_ids = list(dict.fromkeys(step["batch_id"] for step in discovery["steps"]
+                                        if step["kind"] in {"search", "business", "grow"} and step.get("batch_id")))
+    scoped = _campaign_source_site_ids(store, source_batch_ids)
+    selected = sorted(scoped & set(inventory["eligible_wordpress_site_ids"]))
+    ceiling = _limit_ceiling(store)
+    effective = {key: min(value, ceiling[key]) for key, value in job["effective_limits"].items()}
+    with store.transaction():
+        campaigns = []
+        for offset in range(0, len(selected), 100):
+            site_ids = selected[offset:offset + 100]
+            campaign = _create_campaign_from_inventory(store, inventory, site_ids,
+                                                       limit=len(site_ids), pages_per_site=effective["pages_per_site"])
+            manifest = _load(store, campaign)
+            manifest.update(managed_job_id=job["id"], managed_campaign_id=job["campaign_id"],
+                            max_gets=len(manifest["groups"]) * min(200, effective["max_gets"]),
+                            max_seconds=len(manifest["groups"]) * min(600, effective["max_seconds"]))
+            save_paths(store, manifest)
+            campaigns.append({"id": campaign, "site_ids": site_ids, "state": "pending"})
+        current = get_job(store, job["id"])
+        current.update(phase="checking_paths", path_campaigns=campaigns, path_site_ids=selected,
+                       path_source_batch_ids=source_batch_ids, path_effective_limits=effective,
+                       path_checks_initialized_at=now(),
+                       discovery_summary={"steps_finished": sum(step["state"] in DONE for step in discovery["steps"]),
+                                          "steps_total": len(discovery["steps"]),
+                                          "discovery_limited": any(step["state"] == "limited" for step in discovery["steps"])})
+        if isinstance(current.get("worker"), dict):
+            current["worker"].update(phase="checking_paths", phase_started_at=current["path_checks_initialized_at"], updated_at=now())
+        _save(store, current)
+    # Initializing this phase never performs a page visit in the discovery turn.
+    return _campaign_path_outcome(current, inventory_summary=inventory["summary"])
+
+
+def _prepare_campaign_path_child(store, job, campaign_id):
+    """Create/cap only a new child; preserve every existing child's saved quota."""
+    from .anomaly_campaign import _load, _save as save_paths
+    from .management import _limit_ceiling
+    from .paths import create_path_check
+    allowed = _campaign_source_site_ids(store, job["path_source_batch_ids"])
+    manifest = _load(store, campaign_id)
+    with store.transaction():
+        for group in manifest["groups"]:
+            if group["state"] in DONE:
+                continue
+            selected = [site_id for site_id in group["site_ids"] if site_id in allowed]
+            excluded = set(group["site_ids"]) - set(selected)
+            if excluded:
+                manifest["excluded_site_ids"] = sorted(set(manifest.get("excluded_site_ids", [])) | excluded)
+            if group["batch_id"] is None:
+                if not selected:
+                    group.update(state="complete", excluded_reason="Provenances devenues inactives ou exclusion humaine")
+                    continue
+                ceiling = _limit_ceiling(store)
+                limits = {key: min(value, ceiling[key]) for key, value in job["path_effective_limits"].items()}
+                group["site_ids"] = selected
+                child = create_path_check(store, "all", selected, limits["pages_per_site"])
+                config = store.batch(child)["config"]
+                for key in ("max_gets", "max_seconds", "task_seconds"):
+                    config[key] = min(config[key], limits[key])
+                config.update(managed_campaign_id=job["campaign_id"],
+                              managed_api_call_allowance=limits["max_api_calls"])
+                store.db.execute("UPDATE batches SET config_json=? WHERE id=?", (dumps(config), child))
+                group["batch_id"] = child
+            else:
+                # The path engine applies this guard after local recovery and
+                # before each admission. Updating this selection never changes
+                # the already saved child's page/GET/time quotas.
+                config = store.batch(group["batch_id"])["config"]
+                if config.get("excluded_path_site_ids", []) != sorted(excluded):
+                    config["excluded_path_site_ids"] = sorted(excluded)
+                    store.db.execute("UPDATE batches SET config_json=? WHERE id=?", (dumps(config), group["batch_id"]))
+            save_paths(store, manifest)
+            return
+        save_paths(store, manifest)
+
+
+def _run_campaign_paths(store, job, progress):
+    from .anomaly_campaign import run_anomaly_campaign
+    from .research_runner import update_reports
+    candidate = next((item for item in job["path_campaigns"] if item["state"] not in DONE), None)
+    if candidate is None:
+        return _campaign_path_outcome(job)
+    with store.transaction():
+        current = get_job(store, job["id"])
+        current.update(phase="checking_paths", current_path_campaign_id=candidate["id"])
+        if isinstance(current.get("worker"), dict):
+            current["worker"].update(phase="checking_paths", phase_started_at=current["path_checks_initialized_at"], updated_at=now())
+        _save(store, current)
+    _prepare_campaign_path_child(store, current, candidate["id"])
+    # This caller publishes the corpus report after updating the managed job.
+    result = run_anomaly_campaign(store, candidate["id"], progress=progress, stop_after_batches=1,
+                                  include_report=False)
+    state = result["state"]
+    if state in DONE and any(group["state"] == "limited" for group in result["campaign"]["groups"]):
+        state = "limited"
+    with store.transaction():
+        current = get_job(store, job["id"])
+        next(item for item in current["path_campaigns"] if item["id"] == candidate["id"])["state"] = state
+        _save(store, current)
+    outcome = _campaign_path_outcome(current)
+    if job["payload"].get("provider") == "firecrawl" and outcome["state"] == "paused":
+        return outcome
+    inventory = update_reports(store, prepare=True)
+    return _campaign_path_outcome(current, inventory_summary=inventory["summary"])
+
+
+def _prepare_path_continuations(store, job):
+    """An explicit resume allocates a fresh finite child, never resets a ledger."""
+    from .anomaly_campaign import _load, _save as save_paths
+    from .path_continuation import NoPendingPaths, create_path_continuation, pending_path_count
+    request = job.get("continuation_requested")
+    if not request:
+        return job
+    created = []
+    with store.transaction():
+        for item in job.get("path_campaigns", []):
+            manifest = _load(store, item["id"])
+            resumed = False
+            for group in manifest["groups"]:
+                parent = group.get("batch_id")
+                if group.get("state") != "limited" or not parent or not pending_path_count(store, parent):
+                    continue
+                try:
+                    child = create_path_continuation(store, parent, limits=request["limits"], owner_job_id=job["id"])
+                except NoPendingPaths:
+                    continue
+                group.setdefault("batch_history", []).append(parent)
+                group.update(batch_id=child, state="pending")
+                created.append({"parent_batch_id": parent, "batch_id": child})
+                resumed = True
+            if resumed:
+                manifest["state"] = "pending"
+                item["state"] = "pending"
+                save_paths(store, manifest)
+        current = get_job(store, job["id"])
+        current["path_campaigns"] = job.get("path_campaigns", [])
+        current.setdefault("continuation_history", []).append({**request, "prepared_at": now(), "batches": created})
+        current.pop("continuation_requested", None)
+        _save(store, current)
+    return current
+
+
 def _dispatch(store, job, client_factory, progress):
     if job["kind"] in {"campaign", "expansion"}:
         from .corpus_expansion import run_plan
         if job["kind"] == "campaign":
             campaign_id = _new_campaign(store, job)
             job = get_job(store, job["id"])
+            if "path_campaigns" in job:
+                job = _prepare_path_continuations(store, job)
+                return _run_campaign_paths(store, job, progress)
             _prepare_growth(store, job, campaign_id)
+            from .provider_lane import prepare_provider_job
+            from .corpus_expansion import report as source_plan
+            plan = source_plan(store, campaign_id)
+            next_step = next((step for step in plan["steps"] if step["state"] not in DONE), None)
+            if next_step and next_step.get("batch_id"):
+                batch = store.batch(next_step["batch_id"])
+                if batch["active_started_at"] is not None:
+                    store.recover(batch["id"])
+            preparation = prepare_provider_job(store, job["id"], client_factory=client_factory, progress=progress,
+                                               look_ahead=job["payload"].get("provider") != "firecrawl")
+            if preparation.get("phase") == "paused":
+                return {"state": "paused", "provider_lane": preparation}
+            if preparation.get("phase") in {"waiting", "deferred"} and preparation.get("not_before"):
+                return {"state": "waiting", "not_before": preparation["not_before"], "provider_lane": preparation}
+            if preparation.get("phase") in {"limited", "error"}:
+                return {"state": "limited" if preparation["phase"] == "limited" else "stopped", "provider_lane": preparation}
         else:
             campaign_id = job["payload"]["campaign_id"]
         from .research_runner import expansion_requires_provider
@@ -250,9 +481,15 @@ def _dispatch(store, job, client_factory, progress):
         outcome = {"state": result["state"], "campaign_id": campaign_id,
                 "steps_finished": sum(step["state"] in DONE for step in result["steps"]),
                 "steps_total": len(result["steps"])}
-        if result["state"] in DONE | {"paused"}:
+        # Source children already qualify their own evidence at each slice.
+        # Rebuild the corpus-wide report when Firecrawl finishes discovery.
+        publish = result["state"] in DONE or (result["state"] == "paused" and job["payload"].get("provider") != "firecrawl")
+        if publish:
             from .research_runner import update_reports
-            outcome["inventory_summary"] = update_reports(store, prepare=True)["summary"]
+            inventory = update_reports(store, prepare=True)
+            outcome["inventory_summary"] = inventory["summary"]
+            if job["kind"] == "campaign" and result["state"] == "complete":
+                return _initialize_campaign_paths(store, job, result, inventory)
         return outcome
     if job["kind"] == "recheck":
         result = _recheck(store, job, progress)
@@ -330,7 +567,12 @@ def run_once(db_path, *, client_factory=None, dispatch=None):
                     _save(store, current)
 
             try:
-                result = dispatch(store, job, client_factory, progress)
+                from .collection_schedule import collection_schedule
+                from .provider_lane import tick_provider_lane
+                def provider_tick(owner):
+                    tick_provider_lane(owner, active_job_id=job["id"], client_factory=client_factory, progress=progress)
+                with collection_schedule(provider_tick, pages=8):
+                    result = dispatch(store, job, client_factory, progress)
             except OperatorLimitDeferred as error:
                 with store.transaction():
                     current = get_job(store, job["id"])

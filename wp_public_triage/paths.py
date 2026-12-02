@@ -32,7 +32,9 @@ from .technology import analyze_observation
 
 
 VERSION = "paths-1"
-LIMITS = {"max_sites": 10, "pages_per_site": 5, "max_depth": 2,
+DEFAULT_PAGES_PER_SITE = 5
+MAX_PAGES_PER_SITE = 20
+LIMITS = {"max_sites": 10, "pages_per_site": MAX_PAGES_PER_SITE, "max_depth": 2,
           "max_gets": 200, "max_seconds": 600, "task_seconds": 20}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 _INERT = {"script", "style", "template", "noscript", "textarea", "pre", "code", "blockquote"}
@@ -156,9 +158,9 @@ def _normalize_priority_urls(value):
     return list(dict.fromkeys(normalize_url(url) for url in value))
 
 
-def create_path_check(store, parent_batch_id, site_ids, pages_per_site=5, *, priority_urls=None):
+def create_path_check(store, parent_batch_id, site_ids, pages_per_site=DEFAULT_PAGES_PER_SITE, *, priority_urls=None):
     if type(pages_per_site) is not int or not 1 <= pages_per_site <= LIMITS["pages_per_site"]:
-        raise ValueError("Choisir de 1 à 5 pages par site")
+        raise ValueError(f"Choisir de 1 à {MAX_PAGES_PER_SITE} pages par site")
     priorities = _normalize_priority_urls(priority_urls) if priority_urls is not None else None
     with store.transaction():
         batch_id = create_refresh(store, parent_batch_id, site_ids, source="path_check")
@@ -169,6 +171,15 @@ def create_path_check(store, parent_batch_id, site_ids, pages_per_site=5, *, pri
         store.db.execute("UPDATE batches SET config_json=? WHERE id=?", (dumps(config), batch_id))
         store.db.execute("UPDATE tasks SET kind='site_page' WHERE batch_id=?", (batch_id,))
     return batch_id
+
+
+def _excluded_path_site_ids(config):
+    if "excluded_path_site_ids" not in config:
+        return set()
+    ids = config["excluded_path_site_ids"]
+    if not isinstance(ids, list) or any(type(site_id) is not int or site_id < 1 for site_id in ids):
+        raise ValueError("Liste d'identifiants de sites exclus invalide")
+    return set(ids)
 
 
 def _batch(store, batch_id):
@@ -183,12 +194,48 @@ def _batch(store, batch_id):
         priorities = batch["config"]["priority_urls"]
         if _normalize_priority_urls(priorities) != priorities:
             raise ValueError("Les URL prioritaires enregistrées doivent être normalisées")
+    _excluded_path_site_ids(batch["config"])
     return batch
 
 
+def _filter_excluded_path_sites(store, batch):
+    """Cancel only unobserved pending paths attributed exclusively to exclusions.
+
+    A recovery analysis may reconstruct links from an already saved root. Apply
+    the managed checkpoint's exclusions again before admitting those new tasks.
+    Shared tasks keep running when any recorded selected site remains allowed.
+    Configurations without this explicit list retain their previous policy.
+    """
+    config = store.batch(batch["id"])["config"]
+    excluded = _excluded_path_site_ids(config)
+    if not excluded:
+        return 0
+    allowed = {item["site_id"] for item in config["refresh_selections"]
+               if type(item.get("site_id")) is int and item["site_id"] not in excluded}
+    tasks = {}
+    for row in store.rows("""SELECT t.id,e.evidence_json FROM tasks t
+                             JOIN task_edges e ON e.task_id=t.id
+                             WHERE t.batch_id=? AND t.state='pending' ORDER BY t.id,e.id""", (batch["id"],)):
+        site_id = json.loads(row["evidence_json"]).get("site_id")
+        if type(site_id) is int:
+            tasks.setdefault(row["id"], set()).add(site_id)
+    cancelled = 0
+    with store.transaction():
+        for task_id, sites in tasks.items():
+            if sites & excluded and not sites & allowed:
+                changed = store.db.execute("""UPDATE tasks SET state='skipped',error='site_excluded_before_path_check',updated_at=?
+                                            WHERE id=? AND batch_id=? AND state='pending'
+                                            AND NOT EXISTS(SELECT 1 FROM observations WHERE task_id=tasks.id)""",
+                                           (now(), task_id, batch["id"]))
+                cancelled += changed.rowcount
+    return cancelled
+
+
 def _selection(store, batch, task):
-    edge = store.one("SELECT evidence_json FROM task_edges WHERE task_id=? ORDER BY id LIMIT 1", (task["id"],))
-    site_id = json.loads(edge["evidence_json"])["site_id"]
+    edges = store.rows("SELECT evidence_json FROM task_edges WHERE task_id=? ORDER BY id", (task["id"],))
+    excluded = _excluded_path_site_ids(batch["config"])
+    site_ids = [json.loads(edge["evidence_json"])["site_id"] for edge in edges]
+    site_id = next((site for site in site_ids if site not in excluded), site_ids[0])
     return next(row for row in batch["config"]["refresh_selections"] if row["site_id"] == site_id)
 
 
@@ -296,13 +343,17 @@ def _analyze_and_queue(store, batch, task, observation_id):
     result = {"front": analyze_front(page), "technical": analyze_observation(page), "links": extracted}
     selected = _selection(store, batch, task)
     allowed = _scope_for_task(store, selected, task, page, observation_id)
-    with store.transaction():
+    links = []
+    priorities = set(batch["config"].get("priority_urls", []))
+    if task["depth"] < batch["config"]["max_depth"]:
+        # This history lookup only reads observations and can take time on a
+        # large corpus. Let in-flight downloads keep reserving their GETs.
         links = _prioritize_observed_errors(store, extracted["links"])
-        priorities = set(batch["config"].get("priority_urls", []))
-        # This is selection intent only. Keep current publication/scope checks
-        # and stable contact/service order; never seed an absent destination or
-        # turn an old error into a fresh observation.
+        # Explicit intent changes order within the links actually published.
         links = sorted(links, key=lambda link: link["url"] not in priorities)
+    lineage = list(dict.fromkeys([*batch["config"].get("continuation_batch_ids", []), batch["id"]]))
+    marks = ",".join("?" for _ in lineage)
+    with store.transaction():
         for link in links:
             if link["url"] in priorities:
                 link = {**link, "selection_reason": "explicit_published_recheck"}
@@ -310,14 +361,15 @@ def _analyze_and_queue(store, batch, task, observation_id):
                 # Keep the anchor without fetching the received canonical
                 # document again or spending an additional page slot.
                 continue
-            if task["depth"] >= batch["config"]["max_depth"]:
-                continue
             # No scope extension through redirects, shared hosts or subdomains.
             link_site = site_key(link["url"])
             if link_site not in allowed:
                 continue
             existing = store.one("SELECT id FROM tasks WHERE batch_id=? AND kind='site_page' AND url=?", (batch["id"], link["url"]))
-            total = store.one("SELECT COUNT(DISTINCT t.id) n FROM tasks t JOIN task_edges e ON e.task_id=t.id WHERE t.batch_id=? AND json_extract(e.evidence_json,'$.site_id')=?", (batch["id"], selected["site_id"]))["n"]
+            if not existing and len(lineage) > 1 and store.one(
+                    "SELECT id FROM tasks WHERE batch_id IN (" + marks + ") AND url=? LIMIT 1", (*lineage, link["url"])):
+                continue
+            total = store.one("SELECT COUNT(DISTINCT t.url) n FROM tasks t JOIN task_edges e ON e.task_id=t.id WHERE t.batch_id IN (" + marks + ") AND json_extract(e.evidence_json,'$.site_id')=?", (*lineage, selected["site_id"]))["n"]
             if not existing and total >= batch["config"]["pages_per_site"]:
                 continue
             store.enqueue(batch["id"], selected["agency_id"], link["url"], "site_page", depth=task["depth"] + 1,
@@ -330,9 +382,11 @@ def _analyze_and_queue(store, batch, task, observation_id):
 
 
 def run_path_check(store, batch_id, collector=collect_page, progress=print, stop_after=None):
+    from .collection_schedule import checkpoint_limit, scheduled_collection
     batch = _batch(store, batch_id)
     if stop_after is not None and (type(stop_after) is not int or stop_after < 1):
         raise ValueError("stop_after doit être un entier positif")
+    stop_after = checkpoint_limit(stop_after)
     store.recover(batch_id)
     prepare_link_policy_assessments(store)
     helper_assessments = read_link_policy_assessments(store)
@@ -346,7 +400,37 @@ def run_path_check(store, batch_id, collector=collect_page, progress=print, stop
         # Recover a checkpoint after observation commit and before analysis commit.
         for row in store.rows("SELECT t.*,o.id observation_id FROM tasks t JOIN observations o ON o.task_id=t.id LEFT JOIN path_analyses a ON a.observation_id=o.id AND a.analyzer_version=? WHERE t.batch_id=? AND a.id IS NULL", (VERSION, batch_id)):
             _analyze_and_queue(store, batch, row, row["observation_id"])
-        while True:
+        _filter_excluded_path_sites(store, batch)
+        from .parallel_collection import public_concurrency, run_pending_pages
+        parallel = public_concurrency(store) if collector is collect_page else 1
+        use_pool = collector is collect_page and (parallel > 1 or scheduled_collection())
+        if use_pool:
+            def skip_helper(task):
+                edges = [{'evidence': json.loads(edge['evidence_json'])} for edge in
+                         store.rows('SELECT evidence_json FROM task_edges WHERE task_id=?', (task['id'],))]
+                if not all_publication_proofs_are_helpers(edges, helper_assessments):
+                    return False
+                with store.transaction():
+                    store.db.execute("UPDATE tasks SET state='skipped',error='technical_helper_not_document',updated_at=? WHERE id=?",
+                                     (now(), task['id']))
+                return True
+
+            def complete_page(task, page):
+                observation_id = record_page(store, task, page)
+                _analyze_and_queue(store, batch, task, observation_id)
+                with store.transaction():
+                    store.db.execute("UPDATE batches SET elapsed_seconds=?,active_started_at=? WHERE id=?",
+                                     (batch["elapsed_seconds"] + time.monotonic() - started, time.time(), batch_id))
+
+            processed = run_pending_pages(store, batch, deadline=deadline, progress=progress,
+                                          cached_page=lambda task: _recent_refusal(store, task["url"]),
+                                          completed=complete_page, concurrency=parallel,
+                                          stop_after=stop_after, should_skip=skip_helper,
+                                          before_select=lambda: _filter_excluded_path_sites(store, batch))
+            if stop_after is not None and processed >= stop_after:
+                state = "paused" if store.one("SELECT id FROM tasks WHERE batch_id=? AND state='pending' LIMIT 1", (batch_id,)) else "complete"
+        while not use_pool:
+            _filter_excluded_path_sites(store, batch)
             task = store.one("SELECT * FROM tasks WHERE batch_id=? AND state='pending' ORDER BY priority,id LIMIT 1", (batch_id,))
             if not task:
                 break
@@ -428,7 +512,7 @@ def path_report(store, batch_id):
                         "alert_sites": len({page["site_id"] for page in alerts}),
                         "http_gets": store.one("SELECT COUNT(*) n FROM http_calls WHERE batch_id=?", (batch_id,))["n"],
                         "api_calls": store.one("SELECT COUNT(*) n FROM api_calls WHERE batch_id=?", (batch_id,))["n"]},
-            "limitations": ["Au plus cinq pages par site et deux niveaux de liens, accueil non deviné ; contrôle non exhaustif.",
+            "limitations": [f"Au plus {batch['config']['pages_per_site']} pages par site et {batch['config']['max_depth']} niveaux de liens, accueil non deviné ; contrôle non exhaustif.",
                             "Liens sans query, même origine exacte uniquement ; nofollow, actions, fichiers et zones privées exclus.",
                             "no_signal décrit seulement les règles HTML ; interactions, formulaires et rendu non vérifiés.",
                             "Une panne d'URL ne démontre pas une panne du site entier ou un piratage ; cause inconnue."]}

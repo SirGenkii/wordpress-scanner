@@ -12,6 +12,7 @@ import uuid
 
 from .business import business_configuration
 from .campaigns import campaign_configuration
+from .paths import DEFAULT_PAGES_PER_SITE, MAX_PAGES_PER_SITE
 from .storage import HARD_MAX_API_CALLS, dumps, fingerprint, now
 
 
@@ -24,7 +25,7 @@ PLAN_ID = re.compile(r"[0-9a-f]{12}\Z")
 MAX_JOBS = 1000
 MAX_NAME = 100
 LIMIT_MAX = {"max_api_calls": HARD_MAX_API_CALLS, "max_gets": 300,
-             "max_seconds": 600, "task_seconds": 20, "pages_per_site": 5}
+             "max_seconds": 600, "task_seconds": 20, "pages_per_site": MAX_PAGES_PER_SITE}
 
 
 def _name(value):
@@ -33,18 +34,23 @@ def _name(value):
     return value.strip()
 
 
-def _limits(store, supplied=None):
+def _limit_ceiling(store):
     from .provider_settings import get_limits
     default = get_limits(store)
-    ceiling = {**LIMIT_MAX, "max_api_calls": min(HARD_MAX_API_CALLS, default["max_api_calls_per_campaign"]),
-               "max_gets": min(300, default["max_gets_per_campaign"]),
-               "max_seconds": min(600, default["max_seconds_per_campaign"]),
-               "pages_per_site": min(5, default["max_pages_per_site"])}
+    return {**LIMIT_MAX, "max_api_calls": min(HARD_MAX_API_CALLS, default["max_api_calls_per_campaign"]),
+            "max_gets": min(300, default["max_gets_per_campaign"]),
+            "max_seconds": min(600, default["max_seconds_per_campaign"]),
+            "pages_per_site": min(MAX_PAGES_PER_SITE, default["max_pages_per_site"])}
+
+
+def _limits(store, supplied=None):
+    ceiling = _limit_ceiling(store)
     if supplied is None:
         supplied = {}
     if not isinstance(supplied, dict) or set(supplied) - set(ceiling):
         raise ValueError("Limites de campagne non reconnues")
     result = dict(ceiling)
+    result["pages_per_site"] = min(DEFAULT_PAGES_PER_SITE, ceiling["pages_per_site"])
     for key, value in supplied.items():
         if type(value) is not int or not 1 <= value <= ceiling[key]:
             raise ValueError("Limite de campagne hors des bornes autorisées : " + key)
@@ -139,12 +145,57 @@ def _new(store, kind, name, payload, *, dedup=None, idempotency_key=None, reques
 
 
 def create_campaign(store, payload):
-    _payload(payload, {"name", "channel", "cities", "activity", "limits", "idempotency_key"})
+    _payload(payload, {"name", "channel", "provider", "profile", "cities", "activity", "category", "technology", "result_limit", "limits", "idempotency_key"})
     request_key = _request_key(payload)
     previous = _replay(store, "campaign", payload)
     if previous:
         return previous
     name = _name(payload.get("name"))
+    channel = payload.get("channel", "agency")
+    if not isinstance(channel, str):
+        raise ValueError("Canal de campagne invalide")
+    provider = payload.get("provider", "dataforseo")
+    if provider not in ("dataforseo", "firecrawl"):
+        raise ValueError("Fournisseur de recherche invalide")
+    firecrawl = provider == "firecrawl"
+    if firecrawl and channel not in {"agency", "business"}:
+        raise ValueError("Firecrawl prend en charge les campagnes d’agences et d’entreprises par ville")
+    if channel in {"business_listings", "technology"}:
+        from .database_discovery import VERSION as database_contract, database_discovery_configuration
+        if set(payload) & {"profile", "cities", "activity"}:
+            raise ValueError("Cette source utilise ses filtres nationaux dédiés")
+        limits = _limits(store, payload.get("limits"))
+        request = {"source": channel, "category": payload.get("category"),
+                   "technology": payload.get("technology"), "limit": payload.get("result_limit", 50)}
+        config = database_discovery_configuration(**request, max_api_calls=limits["max_api_calls"])
+        steps = [{"kind": "business", "city": config["city"], "activity": config["activity"],
+                  "database_request": request, "database_contract": database_contract}]
+        clean = {"channel": channel, "category": request["category"], "technology": request["technology"],
+                 "result_limit": request["limit"], "activity": config["activity"], "cities": [],
+                 "country": "France", "language": "fr", "steps": steps, "limits": limits}
+        return _new(store, "campaign", name, clean,
+                    dedup="campaign:" + dumps({"steps": steps, "limits": limits}), idempotency_key=request_key,
+                    request_signature=_request_signature("campaign", payload))
+    if set(payload) & ({"category", "technology"} if firecrawl else {"category", "technology", "result_limit"}):
+        raise ValueError("Filtres réservés aux sources de données d'entreprises ou de technologies")
+    if channel == "profile":
+        from .discovery_profiles import build_profile_requests, discovery_profile_configuration
+        requests = build_profile_requests(payload.get("profile"), payload.get("activity"), payload.get("cities"))
+        limits = _limits(store, payload.get("limits"))
+        steps = []
+        for request in requests:
+            config = discovery_profile_configuration(request, max_api_calls=limits["max_api_calls"])
+            steps.append({"kind": "business", "city": config["city"], "activity": config["activity"],
+                          "discovery_request": request})
+        clean = {"channel": "profile", "profile": payload["profile"],
+                 "activity": requests[0]["activity"],
+                 "cities": list(dict.fromkeys(request["city"] for request in requests if request["city"])),
+                 "country": "France", "language": "fr", "steps": steps, "limits": limits}
+        return _new(store, "campaign", name, clean,
+                    dedup="campaign:" + dumps({"steps": steps, "limits": limits}), idempotency_key=request_key,
+                    request_signature=_request_signature("campaign", payload))
+    if channel not in {"agency", "business"} or (payload.get("profile") is not None and payload.get("profile") != ""):
+        raise ValueError("Canal ou profil de campagne invalide")
     cities = payload.get("cities")
     if not isinstance(cities, list) or not 1 <= len(cities) <= 12:
         raise ValueError("Indiquer de une à douze villes")
@@ -153,28 +204,52 @@ def create_campaign(store, payload):
         clean = campaign_configuration([city])["cities"][0]
         if clean.casefold() not in {value.casefold() for value in normalized}:
             normalized.append(clean)
-    channel = payload.get("channel", "agency")
-    if channel not in {"agency", "business"}:
-        raise ValueError("Canal de campagne invalide")
     activity = None
     if channel == "business":
         activity = business_configuration(normalized[0], payload.get("activity"))["activity"]
         steps = [{"kind": "business", "city": city, "activity": activity} for city in normalized]
     else:
-        if payload.get("activity") not in {None, ""}:
+        if payload.get("activity") is not None and payload.get("activity") != "":
             raise ValueError("Une recherche d'agences n'utilise pas de métier")
         steps = []
-        for start in range(0, len(normalized), 3):
+        group_size = 1 if firecrawl else 3
+        for start in range(0, len(normalized), group_size):
             index = len(steps)
             # Validate the joined geographic label before storing a request.
-            group = campaign_configuration(normalized[start:start + 3])["cities"]
+            group = campaign_configuration(normalized[start:start + group_size])["cities"]
             steps.extend([{"kind": "search", "cities": group}, {"kind": "grow", "from_step": index}])
     limits = _limits(store, payload.get("limits"))
     clean = {"channel": channel, "cities": normalized, "activity": activity,
              "steps": steps, "limits": limits}
+    if firecrawl:
+        from .firecrawl import DEFAULT_RESULTS, credit_ceiling
+        result_limit = payload.get("result_limit", DEFAULT_RESULTS)
+        credit_ceiling(result_limit)
+        clean.update(provider=provider, result_limit=result_limit)
+        for step in steps:
+            if step["kind"] in {"search", "business"}:
+                step.update(provider=provider, result_limit=result_limit)
     return _new(store, "campaign", name, clean,
                 dedup="campaign:" + dumps({"steps": steps, "limits": limits}), idempotency_key=request_key,
                 request_signature=_request_signature("campaign", payload))
+
+
+def discovery_profiles_catalog(*, profile=None, activity=None, cities=None):
+    """Explain exact finite paid scopes without consulting a provider or DB."""
+    from decimal import Decimal
+    from .dataforseo import standard_search_cost
+    from .discovery_profiles import profile_catalog, build_profile_requests, discovery_profile_configuration
+    result = {"profiles": profile_catalog(), "country": "France", "language": "fr", "max_cities": 12}
+    if profile is not None:
+        requests = build_profile_requests(profile, activity, cities)
+        cost = sum((standard_search_cost(discovery_profile_configuration(request).get("search_preset"))
+                    for request in requests), Decimal("0"))
+        places = list(dict.fromkeys(request["city"] for request in requests if request["city"]))
+        result["preview"] = {"queries": [request["query"] for request in requests],
+            "scope_label": ", ".join(places) if places else "France — sans ville imposée",
+            "query_count": len(requests), "nominal_cost_usd": format(cost, "f"),
+            "cost_notice": "Estimation des soumissions Google Standard, 10 résultats par requête ; les coûts retournés par le fournisseur et les plafonds communs restent appliqués."}
+    return result
 
 
 def create_recheck(store, payload):
@@ -245,6 +320,8 @@ def _campaign_reference(store, campaign_id):
 
 def enqueue_existing_campaign(store, campaign_id):
     key, kind, manifest = _campaign_reference(store, campaign_id)
+    if manifest.get("discovery_provider") == "firecrawl" and manifest.get("managed_job_id"):
+        return job_action(store, manifest["managed_job_id"], "resume")
     if manifest.get("state") == "complete":
         raise ValueError("Cette campagne est déjà terminée")
     payload = {"metadata_key": key, "campaign_id": campaign_id}
@@ -262,7 +339,13 @@ def _jobs(store):
 
 
 def _public(job):
-    return {key: value for key, value in job.items() if key not in {"dedup"}}
+    result = {key: value for key, value in job.items() if key not in {"dedup"}}
+    lane = result.get("provider_lane")
+    if isinstance(lane, dict) and isinstance(lane.get("worker"), dict):
+        from .monitoring import process_worker_probe
+        result["provider_lane"] = {**lane, "worker": {**lane["worker"],
+            "confirmed_running": process_worker_probe(lane["worker"])["confirmed_running"]}}
+    return result
 
 
 def list_jobs(store, *, limit=100):
@@ -280,6 +363,23 @@ def job_action(store, job_id, action):
     with store.transaction():
         job = get_job(store, job_id)
         state = job["state"]
+        if state == "limited" and action == "resume":
+            from .path_continuation import pending_path_count
+            pending = 0
+            for entry in job.get("path_campaigns", []):
+                row = store.one("SELECT value FROM metadata WHERE key=?", ("anomaly_campaign:" + entry["id"],))
+                if row:
+                    for group in json.loads(row["value"]).get("groups", []):
+                        if group.get("state") == "limited" and group.get("batch_id"):
+                            pending += pending_path_count(store, group["batch_id"], limits=_limit_ceiling(store))
+            if not pending:
+                raise ValueError("Aucune page restante admissible dans ces parcours au plafond actuel ; les limites de découverte nécessitent une nouvelle campagne explicite")
+            job["continuation_requested"] = {"requested_at": now(), "limits": _limit_ceiling(store), "pending_pages": pending}
+            job.update(requested_state="running", state="queued", error=None, finished_at=None)
+            job.pop("not_before", None)
+            job.pop("waiting_reason", None)
+            _save(store, job)
+            return _public(job)
         if state in FINISHED:
             raise ValueError("Cette tâche est déjà terminée ; créer une nouvelle demande si nécessaire")
         if action == "pause":
@@ -293,6 +393,10 @@ def job_action(store, job_id, action):
         else:
             job.pop("not_before", None)
             job.pop("waiting_reason", None)
+            if isinstance(job.get("provider_lane"), dict):
+                job["provider_lane"].pop("not_before", None)
+                for entry in job["provider_lane"].get("batches", {}).values():
+                    entry.pop("not_before", None)
             if state in {"running", "pausing", "cancelling"}:
                 job["requested_state"], job["state"] = "running", "running"
             else:
@@ -304,10 +408,19 @@ def job_action(store, job_id, action):
 def list_campaigns(store, *, limit=100):
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("Limite de liste invalide")
+    from .campaign_tracking import campaign_tracking
+
     jobs = _jobs(store)
-    by_key = {job.get("payload", {}).get("metadata_key"): job for job in jobs
-              if job["kind"] in {"research", "expansion"}}
-    by_plan = {job.get("campaign_id"): job for job in jobs if job.get("campaign_id")}
+    by_id = {job["id"]: job for job in jobs}
+    by_key, by_plan = {}, {}
+    # _jobs is newest first. An active wrapper takes priority over an old
+    # cancelled, completed or limited wrapper for the same persisted plan.
+    for job in sorted(jobs, key=lambda item: item["state"] not in ACTIVE | {"paused"}):
+        if job["kind"] in {"research", "expansion"} and job["payload"].get("metadata_key"):
+            by_key.setdefault(job["payload"]["metadata_key"], job)
+        if job.get("campaign_id"):
+            by_plan.setdefault(job["campaign_id"], job)
+    tracking_inputs, manifest_cache = {}, {}
     campaigns = []
     for row in store.db.execute("SELECT key,value FROM metadata WHERE key LIKE 'corpus_expansion:%' OR key LIKE 'research:%'"):
         manifest = json.loads(row["value"])
@@ -317,7 +430,20 @@ def list_campaigns(store, *, limit=100):
         key = row["key"]
         campaign_id = key if key.startswith("research:") else key.split(":", 1)[1]
         job = by_key.get(key) or by_plan.get(campaign_id)
+        owner_id = manifest.get("managed_job_id")
+        owner = by_id.get(owner_id) if isinstance(owner_id, str) else None
+        if owner and (owner.get("campaign_id") == campaign_id or owner.get("payload", {}).get("metadata_key") == key):
+            job = owner
+        tracking_inputs[campaign_id] = (manifest, job)
+        manifest_cache[key] = manifest
+        details = {}
+        provider = job.get("payload", {}).get("provider") if job else manifest.get("discovery_provider")
+        if provider == "firecrawl":
+            from .firecrawl import campaign_credits
+            details["firecrawl_credits"] = campaign_credits(store, [step["batch_id"] for step in steps
+                                                                  if step.get("provider") == provider and step.get("batch_id")])
         campaigns.append({"id": campaign_id, "name": job["name"] if job else manifest.get("label", campaign_id),
+                          **details,
                           "kind": "research" if key.startswith("research:") else "expansion",
                           "state": manifest.get("state", "unknown"), "created_at": manifest.get("created_at"),
                           "updated_at": manifest.get("updated_at"), "current_step": manifest.get("current_step"),
@@ -325,18 +451,36 @@ def list_campaigns(store, *, limit=100):
                           "steps_finished": sum(step.get("state") in {"complete", "limited", "not_observed"} for step in steps),
                           "job_id": job["id"] if job else None,
                           "job_state": job["state"] if job else None,
+                          "channel": job.get("payload", {}).get("channel") if job else manifest.get("discovery_channel"),
+                          "provider": provider or "dataforseo",
+                          "profile": job.get("payload", {}).get("profile") if job else manifest.get("discovery_profile"),
+                          "activity": job.get("payload", {}).get("activity") if job else None,
+                          "cities": job.get("payload", {}).get("cities", []) if job else [],
+                          "category": job.get("payload", {}).get("category") if job else manifest.get("discovery_category"),
+                          "technology": job.get("payload", {}).get("technology") if job else manifest.get("discovery_technology"),
+                          "result_limit": job.get("payload", {}).get("result_limit") if job else manifest.get("discovery_result_limit"),
                           "steps": [{key: value for key, value in step.items() if key in
-                                     {"kind", "state", "cities", "city", "activity", "batch_id", "from_step", "checked_at"}}
+                                     {"kind", "state", "cities", "city", "activity", "batch_id", "from_step", "checked_at", "discovery_request", "database_request"}}
                                     for step in steps]})
     # Requests not yet turned into a manifest remain visible as queued campaigns.
     for job in jobs:
         if job["kind"] == "campaign" and not job.get("campaign_id"):
+            tracking_inputs[job["id"]] = ({}, job)
             campaigns.append({"id": None, "name": job["name"], "kind": job["payload"]["channel"],
+                              "channel": job["payload"]["channel"], "profile": job["payload"].get("profile"),
+                              "provider": job["payload"].get("provider", "dataforseo"),
+                              "activity": job["payload"].get("activity"), "cities": job["payload"].get("cities", []),
+                              "category": job["payload"].get("category"), "technology": job["payload"].get("technology"),
+                              "result_limit": job["payload"].get("result_limit"),
                               "state": job["state"], "created_at": job["created_at"], "updated_at": job["updated_at"],
                               "steps_total": len(job["payload"]["steps"]), "steps_finished": 0,
                               "job_id": job["id"], "job_state": job["state"], "steps": []})
     campaigns.sort(key=lambda item: item.get("created_at") or "", reverse=True)
-    return {"version": VERSION, "generated_at": now(), "campaigns": campaigns[:limit],
+    visible = campaigns[:limit]
+    for item in visible:
+        manifest, job = tracking_inputs[item["id"] or item["job_id"]]
+        item["tracking"] = campaign_tracking(store, manifest, job, cache=manifest_cache)
+    return {"version": VERSION, "generated_at": now(), "campaigns": visible,
             "total": len(campaigns), "truncated": len(campaigns) > limit}
 
 

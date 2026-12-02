@@ -293,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             static = {"/": ("console.html", "text/html"), "/manage": ("console.html", "text/html"),
                       "/console.css": ("console.css", "text/css"), "/console.js": ("console.js", "text/javascript"),
                       "/workspace.css": ("workspace.css", "text/css"), "/workspace.js": ("workspace.js", "text/javascript"),
+                      "/prospects": ("prospects.html", "text/html"), "/prospects/": ("prospects.html", "text/html"),
+                      "/prospects.css": ("prospects.css", "text/css"), "/prospects.js": ("prospects.js", "text/javascript"),
                       "/corpus": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"), "/app.js": ("app.js", "text/javascript"),
                       "/monitor": ("monitor.html", "text/html"), "/monitor/": ("monitor.html", "text/html"),
                       "/monitor.css": ("monitor.css", "text/css"), "/monitor.js": ("monitor.js", "text/javascript")}
@@ -342,6 +344,21 @@ class Handler(BaseHTTPRequestHandler):
                             "exports": list_exports(store)["exports"], "incidents": incident_catalog(store, limit=20)})
                     if parsed.path == "/api/manage/settings":
                         return self._send(200, {"providers": provider_status(self.server.db_path), "limits": limit_status(store)})
+                    if parsed.path == "/api/manage/discovery-profiles":
+                        from .management import discovery_profiles_catalog
+                        if set(params) - {"profile", "activity", "city"} or any(len(params.get(key, [])) > 1 for key in ("profile", "activity")):
+                            raise ValueError("Paramètres de profil non reconnus")
+                        return self._send(200, discovery_profiles_catalog(profile=params.get("profile", [None])[0],
+                            activity=params.get("activity", [None])[0], cities=params.get("city", [])))
+                    if parsed.path == "/api/manage/database-discovery":
+                        from .database_discovery import database_discovery_catalog
+                        if set(params) - {"source", "category", "technology", "limit"} or any(len(values) != 1 for values in params.values()):
+                            raise ValueError("Paramètres de source non reconnus")
+                        raw_limit = params.get("limit", ["50"])[0]
+                        if not re.fullmatch(r"[0-9]{1,3}", raw_limit):
+                            raise ValueError("Nombre de résultats invalide")
+                        return self._send(200, database_discovery_catalog(source=params.get("source", [None])[0],
+                            category=params.get("category", [None])[0], technology=params.get("technology", [None])[0], limit=int(raw_limit)))
                     if parsed.path == "/api/manage/jobs":
                         return self._send(200, list_jobs(store))
                     if parsed.path == "/api/manage/campaigns":
@@ -351,6 +368,26 @@ class Handler(BaseHTTPRequestHandler):
                     if parsed.path == "/api/manage/incidents":
                         return self._send(200, incident_catalog(store, group=params.get("group", ["all"])[0],
                             limit=int(params.get("limit", ["20"])[0]), offset=int(params.get("offset", ["0"])[0])))
+                    if parsed.path == "/api/manage/inventory-history":
+                        from .inventory_history import inventory_history
+                        if set(params) - {"limit"} or any(len(values) != 1 for values in params.values()):
+                            raise ValueError("Paramètres d'historique non reconnus")
+                        raw_limit = params.get("limit", ["120"])[0]
+                        if not re.fullmatch(r"[0-9]{1,3}", raw_limit):
+                            raise ValueError("Nombre de points invalide")
+                        return self._send(200, inventory_history(store, limit=int(raw_limit)))
+                    if parsed.path == "/api/manage/prospects":
+                        from .prospects import prospect_catalog
+                        if set(params) - {"channel", "decision", "search", "order", "limit", "offset"} or any(len(values) != 1 for values in params.values()):
+                            raise ValueError("Paramètres de prospects non reconnus")
+                        raw_limit, raw_offset = params.get("limit", ["50"])[0], params.get("offset", ["0"])[0]
+                        if not re.fullmatch(r"[0-9]{1,3}", raw_limit) or not re.fullmatch(r"[0-9]{1,7}", raw_offset):
+                            raise ValueError("Pagination de prospects invalide")
+                        return self._send(200, prospect_catalog(store,
+                            channel=params.get("channel", ["all"])[0],
+                            decision=params.get("decision", ["all"])[0],
+                            search=params.get("search", [""])[0], order=params.get("order", ["recent"])[0],
+                            limit=int(raw_limit), offset=int(raw_offset)))
                 if parsed.path == "/api/monitor":
                     from .monitoring import monitor_snapshot
                     state = monitor_snapshot(store)
@@ -423,7 +460,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/manage/"):
                 from .management import create_campaign, create_recheck, create_export, job_action, enqueue_existing_campaign
                 from .provider_settings import set_limits, limit_status
-                with Store(self.server.db_path) as store:
+                with Store(self.server.db_path, maintenance=False) as store:
                     if path == "/api/manage/campaigns":
                         result = create_campaign(store, data)
                     elif path == "/api/manage/campaigns/resume":

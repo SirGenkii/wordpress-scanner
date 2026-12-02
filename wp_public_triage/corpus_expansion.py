@@ -125,7 +125,7 @@ def create_plan(store, steps, *, max_api_calls=100):
         elif step.get("kind") == "grow" and set(step) in ({"kind", "parent"}, {"kind", "from_step"}):
             if "parent" in step:
                 parent = store.batch(step["parent"])
-                if parent["source"] not in {"dataforseo", "extension", "import"}:
+                if parent["source"] not in {"dataforseo", "firecrawl", "extension", "import"}:
                     raise ValueError("Parent incompatible avec les portfolios")
                 normalized.append({"kind": "grow", "parent": parent["id"]})
             else:
@@ -155,11 +155,50 @@ def create_plan(store, steps, *, max_api_calls=100):
 
 def _child(store, plan, index):
     step = plan["steps"][index]
+    request = step.get("discovery_request")
+    database_request = step.get("database_request")
     if step["batch_id"]:
+        if database_request is not None:
+            from .database_discovery import database_discovery_configuration, validate_database_discovery_configuration
+            batch = store.batch(step["batch_id"])
+            if batch["source"] != "business":
+                raise ValueError("La source de données doit rester un lot d'entreprises")
+            config = validate_database_discovery_configuration(batch["config"])
+            if step.get("database_contract") is not None and step["database_contract"] != config["database_discovery_kind"]:
+                raise ValueError("Le contrat du lot ne correspond pas à la campagne enregistrée")
+            expected = database_discovery_configuration(**database_request, max_api_calls=plan["max_api_calls"])
+            for key in ("database_source", "database_category", "database_technology", "database_limit", "city", "activity"):
+                if config.get(key) != expected.get(key):
+                    raise ValueError("Le lot ne correspond pas à la source de données enregistrée")
+        elif request is not None:
+            from .discovery_profiles import discovery_profile_configuration
+            batch = store.batch(step["batch_id"])
+            if batch["source"] != "business":
+                raise ValueError("L’enfant de profil doit être un lot d’entreprises")
+            config = batch["config"]
+            expected = discovery_profile_configuration(request, max_api_calls=plan["max_api_calls"])
+            for key in ("queries", "append_city", "search_preset", "city", "activity", "country", "language", "search_mode",
+                        "discovery_profile_kind", "search_profile", "profile_activity", "profile_city", "profile_query_key",
+                        "direct_discovery_kind", "error_query_key", "geography_policy"):
+                if config.get(key) != expected.get(key):
+                    raise ValueError("L’enfant de découverte ne correspond pas au profil enregistré")
+            _validate_search_config(store.batch(step["batch_id"]))
         return step["batch_id"]
     # Child creation and attachment are one SQLite transaction, before network.
     with store.transaction():
-        if step["kind"] == "search":
+        if database_request is not None:
+            from .database_discovery import database_discovery_configuration
+            config = database_discovery_configuration(**database_request, max_api_calls=plan["max_api_calls"])
+            batch_id = store.create_batch(config, source="business")
+            step["database_contract"] = config["database_discovery_kind"]
+            step["adopted_existing"] = False
+        elif request is not None:
+            from .discovery_profiles import discovery_profile_configuration
+            config = discovery_profile_configuration(request, max_api_calls=plan["max_api_calls"])
+            config.update(max_gets=300, max_seconds=600, task_seconds=20)
+            batch_id = store.create_batch(config, source="business")
+            step["adopted_existing"] = False
+        elif step["kind"] == "search":
             wanted = {city.casefold() for city in step["cities"]}
             existing = None
             for row in store.rows("SELECT id,config_json FROM batches WHERE source='dataforseo' ORDER BY rowid DESC"):
@@ -178,7 +217,9 @@ def _child(store, plan, index):
                 old = json.loads(row["config_json"])
                 if (row["city"].casefold() == config["city"].casefold()
                         and old.get("activity", "").casefold() == config["activity"].casefold()):
-                    if old.get("direct_discovery_kind") or old.get("search_mode") != "standard" or old.get("channel") != "business":
+                    if (old.get("search_provider") == "firecrawl" or old.get("direct_discovery_kind") or old.get("discovery_profile_kind") or old.get("search_profile")
+                            or old.get("database_discovery_kind") or old.get("database_source")
+                            or old.get("search_mode") != "standard" or old.get("channel") != "business"):
                         continue
                     _validate_search_config(store.batch(row["id"]))
                     if not is_standard_business_search(old):
@@ -228,12 +269,16 @@ def submit_plan_searches(store, plan_id, *, client=None, max_submissions=18, sec
         child = _child(store, plan, index)
         batch = store.batch(child)
         config = batch["config"]
+        if step.get("database_request") is not None:
+            # Live database requests have no Standard task to pre-submit.
+            # _child above still validates their exact durable scope.
+            continue
         if step["kind"] == "search":
             compatible = (batch["source"] == "dataforseo" and config.get("campaign_kind") == "wp_discovery"
                           and {city.casefold() for city in config.get("cities", [])}
                           == {city.casefold() for city in step["cities"]})
         else:
-            compatible = (batch["source"] == "business" and config.get("channel") == "business"
+            compatible = bool(step.get("discovery_request")) or (batch["source"] == "business" and config.get("channel") == "business"
                           and not config.get("direct_discovery_kind")
                           and batch["city"].casefold() == step["city"].casefold()
                           and config.get("activity", "").casefold() == step["activity"].casefold())
@@ -305,7 +350,7 @@ def run_plan(store, plan_id, *, client=None, progress=print, stop_after_steps=No
                         _save(store, plan)
                     processed += 1
                     continue
-            if step["kind"] in {"search", "business"} and client is None:
+            if step["kind"] in {"search", "business"} and step.get("provider") != "firecrawl" and client is None:
                 plan.update(state="access_missing", stop_reason="Accès API manquant ; aucune soumission effectuée.")
                 break
             batch_id = _child(store, plan, index)
@@ -318,7 +363,11 @@ def run_plan(store, plan_id, *, client=None, progress=print, stop_after_steps=No
                 if step["kind"] == "search":
                     run_campaign(store, batch_id, client, progress=progress)
                 elif step["kind"] == "business":
-                    run_business(store, batch_id, client=client, progress=progress)
+                    if step.get("discovery_request", {}).get("kind") == "error_search":
+                        from .error_search import run_error_search
+                        run_error_search(store, batch_id, client=client, progress=progress)
+                    else:
+                        run_business(store, batch_id, client=client, progress=progress)
                 else:
                     run_growth(store, batch_id, progress=progress)
             step["state"] = store.batch(batch_id)["state"]

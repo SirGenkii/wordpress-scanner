@@ -266,7 +266,8 @@ def main(argv=None):
                 if not args.new:
                     for candidate in store.rows("SELECT id,config_json FROM batches WHERE source='business' AND city=? AND json_extract(config_json,'$.activity')=? ORDER BY rowid DESC", (config["city"], config["activity"])):
                         old = json.loads(candidate["config_json"])
-                        if old.get("direct_discovery_kind") or old.get("search_mode") != "standard" or old.get("channel") != "business":
+                        if (old.get("direct_discovery_kind") or old.get("search_provider") == "firecrawl"
+                                or old.get("search_mode") != "standard" or old.get("channel") != "business"):
                             continue
                         from .pipeline import _validate_search_config
                         _validate_search_config(store.batch(candidate["id"]))

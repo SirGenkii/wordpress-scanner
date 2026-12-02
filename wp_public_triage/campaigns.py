@@ -36,7 +36,7 @@ def campaign_configuration(cities=("Grenoble", "Saint-Étienne", "Annecy"), max_
 
 def run_campaign(store, batch_id, client, **kwargs):
     batch = store.batch(batch_id)
-    if batch["source"] != "dataforseo" or batch["config"].get("campaign_kind") != "wp_discovery":
+    if batch["source"] not in {"dataforseo", "firecrawl"} or batch["config"].get("campaign_kind") != "wp_discovery":
         raise ValueError("Le lot n'est pas une campagne WordPress")
     run_batch(store, batch_id, client=client, **kwargs)
     from .qualification import qualify_batch

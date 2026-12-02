@@ -12,6 +12,7 @@ import ipaddress
 import math
 import multiprocessing
 import re
+import signal
 import socket
 import ssl
 import time
@@ -396,14 +397,25 @@ class Fetcher:
             return result
 
 
-def _collection_worker(channel, url, seconds, max_requests, before_request, counter, accept, binary_body, max_bytes, robots_cache):
+def _collection_worker(channel, url, seconds, max_requests, before_request, counter, accept, binary_body, max_bytes, robots_cache, deadline=None):
     """Worker entry point. Hooks must open their own database connection after fork."""
     def reserve_attempt(target):
         if before_request is not None:
             before_request(target)
         counter.value += 1
 
+    def stop_timer():
+        if deadline is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+
+    if deadline is not None:
+        # Kernel termination also interrupts libc DNS calls which may not return
+        # to a Python signal handler. The parent retains the shared attempt
+        # counter and constructs the dated deadline failure when it drains EOF.
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
     try:
+        if deadline is not None:
+            signal.setitimer(signal.ITIMER_REAL, max(.001, deadline - time.monotonic()))
         fetcher = Fetcher(timeout=min(10, seconds), max_requests=max_requests,
                           before_request=reserve_attempt, binary_body=binary_body, max_bytes=max_bytes, robots_cache=robots_cache)
         result = fetcher.fetch(url, accept=accept) if accept is not None else fetcher.fetch(url)
@@ -412,16 +424,21 @@ def _collection_worker(channel, url, seconds, max_requests, before_request, coun
         result["crawl_delays"] = dict(fetcher.crawl_delays)
         if robots_cache is not None:
             result["_robots_cache"] = fetcher.robots_snapshot()
+        # A large pipe result can wait for its reader, but no network operation
+        # may outlive the deadline while that reader processes another page.
+        stop_timer()
         channel.send((result, dict(fetcher.last_request)))
     except Exception as exc:
         # Hooks may raise a typed budget/DB exception outside Fetcher's known
         # transport errors. No traceback, environment or request headers escapes.
+        stop_timer()
         channel.send(({
             "requested_url": url, "final_url": url, "profile": "direct",
             "fetched_at": utcnow(), "redirects": [], "requests": counter.value, "request_accept": _accept_header(accept),
             "error": "Échec du collecteur (%s)" % type(exc).__name__,
         }, {}))
     finally:
+        stop_timer()
         channel.close()
 
 
@@ -432,6 +449,138 @@ def _stop_worker(worker):
     if worker.is_alive():
         worker.kill()
         worker.join(timeout=0.2)
+
+
+def _validate_collection_options(seconds, max_requests, accept, binary_body, max_bytes, robots_cache):
+    _accept_header(accept)
+    if type(binary_body) is not bool:
+        raise ValueError("binary_body doit être un booléen")
+    if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
+        raise ValueError("Budget d'octets de corps positif requis")
+    if robots_cache is not None and not isinstance(robots_cache, dict):
+        raise ValueError("Cache robots local invalide")
+    if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError("Échéance de collecte strictement positive et finie requise")
+    if not isinstance(max_requests, int) or max_requests < 1:
+        raise ValueError("Budget de requêtes positif requis")
+    if "fork" not in multiprocessing.get_all_start_methods():
+        raise RuntimeError("La collecte bornée nécessite Linux/Unix avec fork")
+
+
+class CollectionHandle:
+    """One bounded subprocess, polled by its owning orchestration thread.
+
+    Only network collection runs in the child. Reservation hooks must open fresh
+    resources, as for ``collect_page``. Results stay private until the caller
+    records them; this handle never uses a parent database connection.
+    """
+    def __init__(self, url, seconds=60, max_requests=18, before_request=None, *,
+                 accept=None, binary_body=False, max_bytes=None, robots_cache=None):
+        _validate_collection_options(seconds, max_requests, accept, binary_body, max_bytes, robots_cache)
+        self.url, self.accept = url, accept
+        self.deadline = time.monotonic() + seconds
+        self._result, self._closed, self.pid = None, False, None
+        context = multiprocessing.get_context("fork")
+        self._counter = context.Value("i", 0, lock=False)
+        self._receiving, self._sending = context.Pipe(duplex=False)
+        self._worker = context.Process(target=_collection_worker,
+            args=(self._sending, url, seconds, max_requests, before_request, self._counter,
+                  accept, binary_body, max_bytes, robots_cache, self.deadline), daemon=True)
+        try:
+            self._worker.start()
+            self.pid = self._worker.pid
+            self._sending.close()
+        except BaseException:
+            self._cleanup()
+            raise
+
+    @property
+    def done(self):
+        return self._result is not None
+
+    @property
+    def closed(self):
+        return self._closed
+
+    def _failure(self, *, cancelled=False):
+        expired = not cancelled and time.monotonic() >= self.deadline
+        result = {"requested_url": self.url, "final_url": self.url, "profile": "direct",
+                  "fetched_at": utcnow(), "redirects": [], "requests": self._counter.value,
+                  "request_accept": _accept_header(self.accept),
+                  "error": ("Collecte annulée" if cancelled else "Échéance globale de collecte atteinte"
+                            if expired else "Collecteur interrompu sans résultat"),
+                  "deadline_exceeded": expired}
+        if cancelled:
+            result["cancelled"] = True
+        return result
+
+    def _cleanup(self):
+        if self._closed:
+            return
+        try:
+            if self._worker.pid is not None:
+                _stop_worker(self._worker)
+        finally:
+            self._receiving.close()
+            self._sending.close()
+            self._worker.close()
+            self._closed = True
+
+    def poll(self, timeout=0):
+        """Return None while pending, or the same finalized page on each call.
+
+        ``timeout`` bounds waiting for IPC and is clamped to the original
+        deadline. Draining a completed bounded body and process cleanup can add
+        a short local delay. Network deadlines also run inside the subprocess.
+        """
+        if not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Délai d'attente fini et positif ou nul requis")
+        if self.done:
+            return self._result
+        try:
+            wait = min(timeout, max(0, self.deadline - time.monotonic()))
+            if self._receiving.poll(wait):
+                try:
+                    self._result, request_times = self._receiving.recv()
+                    # Completion order is unrelated to request start order.
+                    # Never move an origin's politeness clock backwards.
+                    for host, started in request_times.items():
+                        REQUEST_TIMES[host] = max(REQUEST_TIMES.get(host, 0), started)
+                except (EOFError, OSError):
+                    self._result = None
+                self._cleanup()
+                if self._result is None:
+                    self._result = self._failure()
+            elif time.monotonic() >= self.deadline or not self._worker.is_alive():
+                self._cleanup()
+                self._result = self._failure()
+            return self._result
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        """Cancel unfinished collection and release all owned process resources."""
+        if self._closed:
+            return
+        self._cleanup()
+        if self._result is None:
+            self._result = self._failure(cancelled=True)
+
+    cancel = close
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        self.close()
+
+
+def start_collection(url, seconds=60, max_requests=18, before_request=None, *,
+                     accept=None, binary_body=False, max_bytes=None, robots_cache=None):
+    """Start one bounded collection without waiting; caller must poll or close."""
+    return CollectionHandle(url, seconds, max_requests, before_request, accept=accept,
+                            binary_body=binary_body, max_bytes=max_bytes, robots_cache=robots_cache)
 
 
 def collect_page(url, seconds=60, max_requests=18, before_request=None, *, accept=None, binary_body=False, max_bytes=None, robots_cache=None):
@@ -458,55 +607,11 @@ def collect_page(url, seconds=60, max_requests=18, before_request=None, *, accep
     it must not be persisted or interpreted as instructions. Each target URL is
     still checked with can_fetch; new origins, TLS and public DNS remain checked.
     """
-    _accept_header(accept)
-    if type(binary_body) is not bool:
-        raise ValueError("binary_body doit être un booléen")
-    if max_bytes is not None and (type(max_bytes) is not int or max_bytes < 1):
-        raise ValueError("Budget d'octets de corps positif requis")
-    if robots_cache is not None and not isinstance(robots_cache, dict):
-        raise ValueError("Cache robots local invalide")
-    if not isinstance(seconds, (int, float)) or not math.isfinite(seconds) or seconds <= 0:
-        raise ValueError("Échéance de collecte strictement positive et finie requise")
-    if not isinstance(max_requests, int) or max_requests < 1:
-        raise ValueError("Budget de requêtes positif requis")
-    if "fork" not in multiprocessing.get_all_start_methods():
-        raise RuntimeError("La collecte bornée nécessite Linux/Unix avec fork")
-
-    started = time.monotonic()
-    context = multiprocessing.get_context("fork")
-    counter = context.Value("i", 0, lock=False)
-    receiving, sending = context.Pipe(duplex=False)
-    worker = context.Process(
-        target=_collection_worker,
-        args=(sending, url, seconds, max_requests, before_request, counter, accept, binary_body, max_bytes, robots_cache),
-        daemon=True,
-    )
-    result = None
-    try:
-        worker.start()
-        sending.close()
-        if receiving.poll(max(0, seconds - (time.monotonic() - started))):
-            try:
-                result, request_times = receiving.recv()
-                REQUEST_TIMES.update(request_times)
-            except EOFError:
-                result = None
-        if result is None:
-            deadline_reached = time.monotonic() - started >= seconds
-            result = {
-                "requested_url": url, "final_url": url, "profile": "direct",
-                "fetched_at": utcnow(), "redirects": [], "requests": counter.value, "request_accept": _accept_header(accept),
-                "error": ("Échéance globale de collecte atteinte" if deadline_reached
-                          else "Collecteur interrompu sans résultat"),
-                "deadline_exceeded": deadline_reached,
-            }
-        worker.join(timeout=max(0, min(0.2, seconds - (time.monotonic() - started))))
-        return result
-    finally:
-        receiving.close()
-        sending.close()
-        if worker.pid is not None:
-            _stop_worker(worker)
-            worker.close()
+    with start_collection(url, seconds, max_requests, before_request, accept=accept,
+                          binary_body=binary_body, max_bytes=max_bytes, robots_cache=robots_cache) as handle:
+        while True:
+            result = handle.poll(timeout=max(0, handle.deadline - time.monotonic()))
+            if result is not None:
+                return result
 
 

@@ -19,6 +19,7 @@ from .error_search import run_error_search
 from .exporting import atomic_write
 from .front_analysis import FRONT_ANALYZER_VERSION
 from .hunt import prepare_cached_qualifications
+from .inventory_history import record_inventory_snapshot
 from .paths import run_path_check
 from .provider_settings import OperatorLimitDeferred, get_limits
 from .public_business_links import run_public_business_links
@@ -64,7 +65,7 @@ def expansion_requires_provider(store, campaign_id):
     manifest = expansion_report(store, campaign_id)
     step = next((manifest["steps"][index] for index in _execution_indices(manifest)
                  if manifest["steps"][index]["state"] not in FINISHED), None)
-    return bool(step and step["kind"] in {"search", "business"})
+    return bool(step and step["kind"] in {"search", "business"} and step.get("provider") != "firecrawl")
 
 
 def update_reports(store, *, prepare=True, inventory=None):
@@ -82,6 +83,7 @@ def update_reports(store, *, prepare=True, inventory=None):
     export_anomaly_report(inventory, directory / "anomalies")
     repair = export_repair_report(inventory, directory / "repairs", observation_context=context_from_store(store, inventory))
     with store.transaction():
+        record_inventory_snapshot(store, inventory)
         store.db.execute("INSERT INTO metadata(key,value) VALUES ('managed_inventory',?) "
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (dumps({"generated_at": inventory["generated_at"], "summary": inventory["summary"]}),))
     return {**inventory, "repair_groups": repair["presentation"]["groups"]}
@@ -95,7 +97,9 @@ def _followup(store, metadata_key, plan, inventory):
     for start in range(0, len(remaining), 100):
         selected = remaining[start:start + 100]
         with store.transaction():
-            campaign = create_anomaly_campaign(store, selected, limit=len(selected), pages_per_site=get_limits(store)["max_pages_per_site"])
+            from .paths import DEFAULT_PAGES_PER_SITE
+            campaign = create_anomaly_campaign(store, selected, limit=len(selected),
+                                              pages_per_site=min(DEFAULT_PAGES_PER_SITE, get_limits(store)["max_pages_per_site"]))
             staged = {**plan, "priority_queue": plan.get("priority_queue", []) +
                       [{"kind": "paths", "id": campaign, "state": "pending", "site_ids": selected}]}
             _save(store, metadata_key, staged)

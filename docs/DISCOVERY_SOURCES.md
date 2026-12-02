@@ -175,3 +175,175 @@ La qualité comparative de ces trois options n'a pas été mesurée. Common Craw
 annuaires ne sont pas retenus pour cet incrément : ils ajouteraient une étude de
 couverture/droits et un traitement spécifique. Ce report ne constitue pas une évaluation
 de leur qualité ni une intégration disponible.
+
+## Deux sources de bases DataForSEO — intégration du 30 novembre 2026
+
+**Demande utilisateur mise en œuvre :** intégrer Business Listings et Domains by
+Technology dans la console, au-delà des requêtes Google Organic existantes.
+Les descriptions et limites historiques ci-dessus restent datées ; cette
+section décrit les deux nouveaux canaux. Le compte du propriétaire et son
+amendement budgétaire du 29 novembre sont réutilisés, avec le même coffre et le
+registre commun. Cet ajout ne modifie pas les limites du compte, les anciens
+lots ou les réservations déjà conservées.
+
+| Source | Capacité retenue et paramètres exacts | Tarif publié, hors visites et revue |
+| --- | --- | --- |
+| **Business Listings Search Live** | Entreprises d'une catégorie dans la base issue de Google Maps. `categories` contient un identifiant officiel ; filtres `address_info.country_code = FR` et `url like http%`. L'UI propose onze catégories : traiteurs, campings, formation, fleuristes, organisation d'événements, hôtels, restaurants, instituts de beauté, plombiers, couvreurs et photographes. | 0,012 USD par tâche + 0,00036 USD par fiche retournée ; 50 fiches donnent 0,030 USD. |
+| **Domains by Technology Live** | Noms canoniques `technologies: ["WordPress"]` ou `["WooCommerce"]`, filtre `country_iso_code = FR`, mode `as_is` et tri `last_visited,desc`. | 0,012 USD par tâche + 0,0012 USD par domaine retourné ; 50 domaines donnent 0,072 USD. |
+
+Références officielles :
+
+- Business Listings : [paramètres Search](https://docs.dataforseo.com/v3/business_data/business_listings/search/live/),
+  [catégories](https://docs.dataforseo.com/v3/business_data/business_listings/categories/),
+  [CSV du 2 novembre 2026](https://cdn.dataforseo.com/v3/categories/categories_business_data_business_listings_2026_11_02.csv),
+  [tarification](https://dataforseo.com/pricing/business-data/business-listings-api).
+- Technologies : [Domains by Technology](https://docs.dataforseo.com/v3/domain_analytics/technologies/domains_by_technology/live/),
+  [catalogue](https://docs.dataforseo.com/v3/domain_analytics/technologies/technologies/),
+  [guide de recherche inverse avec noms canoniques](https://dataforseo.com/blog/website-technologies-with-domain-analytics-api),
+  [tarification](https://dataforseo.com/pricing/domain-analytics-api/domain-technologies-api).
+
+**Évolution du contrat fournisseur :** `database-discovery-2` utilise les noms
+canoniques dans le champ `technologies`. La version initiale
+`database-discovery-1` utilisait `technology_paths` avec noms minuscules. Ses
+lots, réponses, identités de requête et coûts sont conservés sans nouvelle
+soumission lors de la reprise ; une campagne distincte porte le contrat
+corrigé. Ce changement de paramètre ne démontre à lui seul aucun rendement.
+
+Les onze catégories exposées correspondent aux identifiants `catering_service`,
+`campground`, `training_center`, `florist`, `event_planner`, `hotel`, `restaurant`,
+`beauty_salon`, `plumber`, `roofing_contractor` et `photographer`, vérifiés dans le
+CSV officiel. Le pays et la classification technique sont des indications du
+fournisseur ; le CMS actuel, l'activité, l'implantation et le besoin de réparation
+restent à observer sur les pages du site. Le CMS de la fiche de source ne
+qualifie pas celui de l'entreprise.
+
+**Bornes choisies pour l'intégration :** de 1 à 100 résultats, 50 par défaut,
+une seule requête Live, sans pagination. Le montant maximal demandé est réservé
+avant l'appel ; le coût retourné reste dans le registre. Le forfait de 0,012 USD
+est dû même sans résultat. Les lignes facturables et les nouveaux domaines
+exploitables sont des dénominateurs différents : doublons, sites déjà connus,
+URL absentes ou invalides et refus peuvent réduire les sites retenus ou analysés.
+Le serveur rejette les réponses de plus de 1 Mio ; une issue payante inconnue
+reste réservée et n'est pas répétée automatiquement.
+
+Les résultats normalisés portent une provenance distincte pour chaque source,
+la date d'appel et les dates fournisseur disponibles. Ils alimentent le canal
+d'entreprises et les contrôles WordPress existants, avec cinq pages par défaut,
+vingt au maximum, le parallélisme public configuré et les mêmes protections
+réseau. Les erreurs sérieuses restent distinctes des 404 mineures ; une
+technologie ou une ancienne date de visite ne constitue pas un verdict de panne.
+
+**Lecture documentaire sur la conservation et l'export :** la
+[FAQ juridique officielle](https://dataforseo.com/help-center/quick-answers-to-frequently-asked-legal-questions)
+ne fixe pas de durée générale aux copies du client. Elle distingue l'analyse
+et l'export de son espace privé d'une redistribution de données brutes comme
+produit autonome. Les exports du projet conservent les faits utiles normalisés
+et leurs analyses pour le propriétaire et ses agents, avec dates et sources ;
+ils n'exposent ni clés, ni API brute, ni jeu fournisseur destiné à la revente.
+Les [conditions §7](https://dataforseo.com/terms-of-service) et les droits des
+sources amont demeurent applicables. Cette lecture ne vaut pas avis juridique
+ni confirmation par DataForSEO de ce cas d'usage particulier.
+
+## Firecrawl Search — intégration du 1er décembre 2026
+
+**Demande du propriétaire.** Activer la clé déjà enregistrée dans le coffre et
+faire cohabiter des campagnes Firecrawl et DataForSEO sur un corpus commun.
+
+Dans **Campagnes**, choisir **Références d’agences WordPress** ou **Entreprises
+par activité et ville**, puis **Firecrawl**. Chaque ville donne une recherche
+localisée en France, avec une limite de 1 à 100 résultats, 30 par défaut.
+La recherche d’agences inclut « réalisations » pour favoriser les portfolios
+publiés. La recherche d’entreprises inclut « site officiel » pour favoriser les
+sites propres. La sélection existante vérifie ensuite les candidats et retient
+jusqu’à 20 agences ou 50 entreprises par ville selon les bornes du lot.
+
+Le connecteur utilise [Search v2](https://docs.firecrawl.dev/api-reference/endpoint/search)
+avec la source Web et le pays FR. Il conserve l’URL exacte, le titre, le rang,
+la requête, le fournisseur et la date. Le collecteur public existant établit
+les faits du corpus au fil des visites et applique ses règles de qualification
+et de déduplication. Les conditions de Firecrawl prévoient un
+usage commercial expressément autorisé. Son [cas d’usage officiel](https://www.firecrawl.dev/use-cases/lead-enrichment)
+documente la recherche par activité et la conservation des URL et des dates.
+La collecte utilise la recherche Web générale. Les droits des pages sources
+restent applicables et le corpus sert à la revue interne.
+[Conditions Firecrawl](https://www.firecrawl.dev/terms-of-service).
+
+Le [forfait gratuit](https://www.firecrawl.dev/pricing) annonce 1 000 crédits
+mensuels et 10 recherches par minute. La console estime 2 crédits par tranche
+de 10 résultats. Le worker vérifie le [solde](https://docs.firecrawl.dev/api-reference/endpoint/credit-usage)
+avant chaque recherche et compte les deux appels dans le registre commun. Une
+allocation supérieure au forfait gratuit ou un solde inférieur au maximum
+demandé limite le lot. Quand le coût réel manque, ou qu’une recherche a une
+issue incertaine, le maximum réservé reste visible. La reprise d’une recherche
+interrompue conserve la réservation et demande une nouvelle décision explicite.
+
+Le worker unique alterne les campagnes et peut préparer une recherche Firecrawl
+pendant les visites publiques d’une autre campagne ou pendant l’attente de
+résultats DataForSEO Standard. Les appels fournisseur du worker sont exécutés
+un à la fois. Une campagne reste liée au fournisseur choisi.
+
+### Évaluation des autres endpoints — 2 décembre 2026
+
+Documentation Firecrawl vérifiée le 2 décembre. À distinguer du connecteur
+réellement intégré, qui reste Search.
+
+| Endpoint | Fonction | Coût nominal documenté |
+| --- | --- | --- |
+| [Search](https://docs.firecrawl.dev/features/search) | Recherche Web ; localisation et filtres de domaine | 2 crédits par tranche de 10 résultats |
+| [Map](https://docs.firecrawl.dev/features/map) | Inventaire d'URL candidates, notamment issues des sitemaps et index | 1 crédit par appel |
+| [Scrape](https://docs.firecrawl.dev/features/scrape) | Lecture d'une URL précise, liens et Markdown | 1 crédit par page ; JSON structuré +4 |
+| [Batch Scrape](https://docs.firecrawl.dev/features/batch-scrape) | Liste finie d'URL explicites, traitement asynchrone | Coût par page |
+| [Crawl](https://docs.firecrawl.dev/features/crawl) | Exploration récursive | Coût par page ; limite explicite indispensable |
+
+Map ne constitue pas une preuve de publication actuelle. Scrape distingue le
+statut HTTP de l'API du statut renvoyé pour la page ; le cache documenté est
+de deux jours par défaut. La date de collecte, la provenance et les droits
+d'accès restent à vérifier. Search permet d'inclure Scrape dans la même requête,
+mais alors chaque page traitée consomme des crédits supplémentaires : pour un
+essai de pertinence des références, préférer des pages explicitement sélectionnées.
+[Extract](https://docs.firecrawl.dev/features/extract) est annoncé supprimé au
+10 décembre 2026, donc aucun nouveau développement sur cet endpoint.
+
+Le [forfait gratuit](https://www.firecrawl.dev/pricing) conserve 1 000 crédits
+mensuels annoncés et deux requêtes concurrentes. Les
+[conditions du fournisseur](https://www.firecrawl.dev/terms-of-service) révisées
+le 7 octobre 2026 encadrent les usages commerciaux et la conservation ;
+un accès technique valide ne démontre pas à lui seul les droits d'un nouveau
+canal de collecte commerciale. Ne pas activer un crawl large, des interactions,
+des mécanismes de contournement ou un agent autonome. L'évaluation initiale porte
+sur la documentation du fournisseur et ne crée aucune cible dans le corpus.
+
+**Essai réel du 2 décembre :** `scripts/firecrawl_docs_smoke.py` utilise le coffre
+et le registre existants, sous le verrou unique, avec contrôle du solde puis deux
+POST bornés. Map sur la racine de la documentation retourne 10 liens sur les
+10 demandés (0,811 s). Scrape sur la page de documentation Map retourne
+HTTP page 200, 23 liens et 126 776 caractères Markdown (2,938 s), avec
+`maxAge=0` et `storeInCache=false` demandés, sans conserver le contenu. Aucun site ou résultat de découverte
+n'est ajouté. Le fournisseur ne retourne pas `creditsUsed` pour ces appels :
+les deux crédits nominaux restent réservés, au lieu de les déclarer gratuits.
+L'essai confirme la capacité des endpoints pour ce site de référence et non
+un rendement supérieur sur des portfolios commerciaux. Reçu agrégé :
+`data/jobs/firecrawl-docs-smoke-20261202.json`. Le pilote ne répète pas un appel
+sur la même base, y compris après une interruption.
+
+**Second essai réel, Search v2 (2 décembre, après-midi).** Le
+`scripts/firecrawl_search_smoke.py` compare deux profils documentaires sur
+le même sujet neutre, cinq résultats maximum chacun :
+description simple sans Highlights, puis restriction au domaine documentaire
+du fournisseur avec Highlights. Les docs de
+[Search](https://docs.firecrawl.dev/api-reference/endpoint/search) et
+[Highlights](https://docs.firecrawl.dev/features/search-highlights) décrivent
+ces paramètres. Le test enregistre uniquement des agrégats ; aucune page
+de résultat n'est téléchargée ni ajoutée au corpus.
+
+| Profil | Résultats sur la documentation | Caractères descriptifs cumulés | Temps |
+| --- | ---: | ---: | ---: |
+| Standard | 4 / 5 | 791 | 1,619 s |
+| Filtré et Highlights | 5 / 5 | 10 758 | 8,748 s |
+
+Deux crédits confirmés par profil, quatre au total, plus contrôle de solde
+gratuit. Pas de réservation incertaine ni modification de compte. Les effets
+des deux paramètres ne sont pas isolés ; la restriction améliore la
+proportion documentaire dans cet essai, pas une preuve de qualité
+commerciale ni de rendement sur des sites tiers. Le reçu agrégé est
+`data/jobs/firecrawl-search-smoke-20261202.json`.

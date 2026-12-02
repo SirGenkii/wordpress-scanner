@@ -708,3 +708,508 @@ reprendre ; une enveloppe de reprise créée en doublon lors de la validation a
 été annulée, le plan original reste actif. Aucun nouveau plan de découverte ni
 appel fournisseur n'a été ajouté par cette passe d'interface. Le déploiement
 VPS reste distinct de cette mise à jour locale.
+
+**Parallélisme demandé ensuite le 30 novembre :** réglage global de 1 à 4
+visites publiques de sites distincts simultanées, ajouté dans Fournisseurs et
+limites. Les anciennes bases gardent le défaut 1 ; la base locale est réglée
+sur 2 après validation. Le même orchestrateur conserve les tâches, analyses et
+preuves ; les téléchargements utilisent des processus bornés, avec délai dur
+dans l'enfant même quand le parent analyse une autre réponse. Le même hôte,
+avec ou sans `www`, reste sériel. Les API et les étapes de campagnes conservent
+leur ordonnancement ; aucun second `management_worker` n'est lancé.
+
+Agences, entreprises, actualisations et parcours publics réutilisent ce pool.
+Les importations d'entreprises conservent les validations, exclusions humaines
+et réservations propres à leur périmètre. L'admission utilise une seule lecture
+cohérente du registre GET et des crédits temporaires par visite en vol ; les
+réservations effectives restent atomiques avant chaque tentative. Une limite
+atteinte laisse les autres tâches en attente, avec leurs tentatives intactes.
+`stop_after`, les refus conservés, l'interruption et les preuves sont testés.
+
+**Validation :** 1 119 tests passent depuis les deux emplacements prescrits
+(113,474 s / 113,411 s), journaux `data/jobs/parallel-full-root-20261130.log` et
+`data/jobs/parallel-full-subdir-20261130.log`. Le test de vrais sous-processus avec
+attentes réseau synthétiques conserve quatre réservations et observations, sans
+orphelin : 0,745 s à une visite, 0,337 s à deux, 0,175 s à quatre ; ce n'est pas
+une mesure de gain sur des sites réels (`data/jobs/parallel-runtime-smoke-20261130.json`).
+Le formulaire a été enregistré sur une base isolée et l'état à 2 est confirmé sur
+la base réelle. Les autres limites et registres API restent inchangés ; 797
+appels au relevé. La collecte reprend le même plan, sans nouvelle campagne.
+
+Le [bilan des pilotes](docs/SMART_PROSPECTING.md) propose trois essais comparables
+à deux villes. Cinq pages restent la limite livrée pour le premier tri ; une
+seconde passe de 15 à 20 pages ciblées demeure une recommandation à implémenter,
+sans prétendre qu'un contrôle public certifie les formulaires ou toute la façade.
+
+**Relèvement explicite et suivi du parallélisme, demande suivante du 30 novembre :**
+plafond de pages relevé à 20 dans la politique des parcours, les validations de
+campagne/extension et les contrôles web. Cinq reste le défaut de création ;
+l'ancien défaut de trois des chasses CLI est conservé. Les anciennes configurations
+restent intactes. Le réglage local est 20 maximum, avec deux sites simultanés et
+les mêmes plafonds GET, durée, profondeur et API.
+
+La valeur explicite est désormais utilisée par les contrôles d'une campagne
+gérée après sa découverte. Cette phase persistante sélectionne uniquement ses
+provenances actives et ses WordPress éligibles, traite des enfants bornés, reprend
+leurs identifiants et expose la progression des parcours séparément des recherches.
+Les enfants existants ne voient pas leurs quotas réécrits. Une exclusion humaine
+avant reprise reste appliquée après l'analyse des observations déjà reçues ; les
+tâches partagées avec une provenance encore autorisée sont préservées.
+
+Le suivi affiche une liste bornée de pages en cours, le nombre réellement observé,
+la limite configurée et la dernière observation séparée. Les lots sont résolus
+dans le manifeste actif même si son groupe porte encore le dernier checkpoint
+`paused`, sans confondre un ancien lot hors périmètre avec l'activité courante.
+
+**Validation :** 1 148 tests passent à la racine et dans le sous-dossier
+(146,061 s / 146,180 s), journaux `data/jobs/page-cap-final-root-20261130.log` et
+`data/jobs/page-cap-final-subdir-20261130.log`. Les régressions couvrent 20 pages
+effectivement contrôlées avec leurs preuves, le plafond inférieur, le défaut 5,
+les reprises/exclusions, le cas zéro WordPress, la propagation effective des
+quotas et le comptage des tâches simultanées. Une revérification 20 a été mise
+en file depuis l'UI sur base isolée sans API/HTTP ; les formulaires et le suivi
+sont vérifiés sur la base réelle en lecture seule. La collecte locale est
+reprise sur le même plan, sans campagne de découverte ajoutée par l'assistant.
+Le premier essai de paramétrage a attendu un verrou écrivain SQLite ; l'arrêt
+coopératif du propriétaire a permis l'application, sans le présenter comme une
+panne fournisseur ni réinitialiser les compteurs.
+
+**Cadrage demandé ensuite le 30 novembre :** pistes de campagnes au-delà des
+villes et agences, documentées dans
+[l'analyse de prospection](docs/SMART_PROSPECTING.md#axes-non-géographiques-proposés-le-30-novembre).
+Axes proposés : fonctions commerciales, liens de sites officiels depuis des
+fiches, presets d'erreurs précis, groupes techniques et requalification du corpus.
+La comparaison sépare nouveaux WordPress et dossiers PHP/5xx reproductibles.
+Le constat utilise les rapports existants, sans nouvelle requête payante ni
+intégration présentée comme disponible. L'UI n'est pas modifiée par ce cadrage.
+
+**Mise en œuvre autorisée ensuite le 30 novembre :** profils DataForSEO sans
+ville obligatoire, accessibles dans Campagnes : secteur, réservation, devis,
+commande, inscription/adhésion, hypothèse WooCommerce et sonde PHP fixe. Les
+requêtes Google Organic Standard existantes sont réutilisées ; aucune nouvelle
+API fournisseur n'est branchée. L'aperçu gratuit affiche les mots-clés exacts,
+le nombre de soumissions et leur coût nominal, avec tarif majoré explicite pour
+la sonde PHP. La zone France/fr reste un contexte de recherche, sans devenir
+une preuve d'implantation ni d'activité.
+
+Les profils rejoignent les lots persistants et le contrôle de pages existants.
+Leur périmètre est revalidé avant soumission, y compris via le pré-envoi générique,
+et les anciens lots métier ne les adoptent pas par simple égalité de zone/métier.
+Les quotas communs, provenances, refus et décisions humaines sont conservés.
+Les [essais recommandés et autres API étudiées](docs/SMART_PROSPECTING.md#profils-dataforseo-sans-ville-obligatoire--incrément-du-30-novembre)
+restent distincts des résultats de terrain ; aucune campagne payante supplémentaire
+n'est créée pour la validation de cet incrément.
+
+**Validation :** 1 180 tests passent dans les deux chemins prescrits
+(93,404 s / 110,096 s), journaux `data/jobs/profile-full-root-20261130.log`
+et `data/jobs/profile-full-subdir-20261130.log`. Les nouveaux tests couvrent
+requêtes/coûts exacts, champs invalides et opérateurs encodés, pré-envoi, moteur
+PHP, sélection des anciens lots, idempotence, authentification, quotas et reprise.
+Les sept aperçus et la création d'une campagne nationale à vingt pages sont
+vérifiés dans le navigateur sur base synthétique sans collecteur (zéro appel
+fournisseur, deux observations synthétiques conservées). Les largeurs 320, 390
+et 1 440 px ne présentent aucun débordement ; rapport
+`data/jobs/profile-browser-qa-20261130.json`, captures mobile/ordinateur dans
+`data/jobs/`. Après arrêt coopératif et redémarrage du service local, l'endpoint
+et les profils sont également vérifiés sur la base réelle en lecture seule.
+Le même plan et la même tâche gérée reprennent avec un seul worker ; aucune
+nouvelle campagne de validation n'est ajoutée à cette base.
+
+**Demande suivante du 30 novembre :** Business Listings et Domains by Technology
+sont désormais connectés au même compte DataForSEO et disponibles dans la console.
+Le premier canal propose onze catégories vérifiées, le second WordPress et
+WooCommerce. Le pays ciblé est la France ; une requête Live demande de 1 à 100
+résultats, 50 par défaut, sans pagination automatique. L'aperçu gratuit affiche
+la sélection et son coût maximal. Les fiches partageant une URL gardent leurs
+preuves distinctes ; classification fournisseur, CMS actuel et identité locale
+restent séparés.
+
+Les mêmes registres, quotas, reprises et contrôles publics sont réutilisés,
+avec jusqu'à cent cibles de découverte par lot au lieu du plafond historique
+de dix des anciens lots métier. Les obligations de lecture des recherches
+Standard déjà payées sont protégées avant tout nouvel achat Live. L'export
+restreint à un site ou une campagne inclut désormais les découvertes de source
+appropriées, y compris les résultats non encore visités d'une campagne ; il
+n'ajoute pas les autres découvertes d'un lot partagé dans l'export d'un site.
+
+**Essais réels :** Business Listings renvoie cinq fiches de campings et cinq
+sites admissibles pour 0,0138 USD ; le premier site visité est détecté WordPress.
+Le premier filtre de technologies, issu d'un exemple documentaire en minuscules,
+renvoie zéro domaine pour 0,012 USD. Le contrat corrigé utilise les noms canoniques
+du guide officiel, `technologies: ["WordPress"]` ou `["WooCommerce"]`, avec une
+nouvelle identité de requête `database-discovery-2`. L'appel initial et son coût
+sont conservés ; un ancien lot technique non soumis n'est pas payé sous une
+requête modifiée. Le nouvel essai WordPress renvoie cinq domaines admissibles
+pour 0,018 USD, avec le premier site visité détecté WordPress. Le fournisseur
+annonce 327 436 correspondances France dans son index à cette date, sans prouver
+autant d'entreprises identifiées, de WordPress actuels ou de pannes.
+
+Les trois recherches réelles coûtent **0,0438 USD**, six appels avec les contrôles
+de compte gratuits, sans remise à zéro ni modification des limites. Le reste
+de la qualification des deux échantillons utiles est conservé dans la file.
+Rapports `data/jobs/database-live-smoke-20261130.json` et
+`data/jobs/database-live-canonical-smoke-20261130.json`. Le service local reprend
+le même plan historique et les campagnes existantes avec un seul worker.
+
+**Validation :** 1 226 tests passent à la racine (126,088 s,
+`data/jobs/database-final-root-20261130.log`) et dans le sous-dossier prescrit
+(91,108 s, `data/jobs/database-canonical-full-subdir-20261130.log`). La première
+suite racine du contrat corrigé avait un échec du test existant de script
+navigateur infini : la fenêtre d'une seconde pour démarrer Chromium ne
+permettait pas toujours d'atteindre le document. Seule sa marge de test passe
+à six secondes, durée totale exigée inférieure à huit ; il vérifie toujours
+la vraie boucle infinie, les sentinelles, les signaux et le nettoyage. Le test
+ajusté passe séparément dans les deux contextes (6,017 s / 6,018 s) et dans la
+dernière suite racine complète ; aucune protection produit n'est modifiée.
+
+Les régressions couvrent filtres/prix exacts, formats vides, coûts inconnus,
+plusieurs fiches par URL, quotas, reprises sans second achat, coexistence V1/V2,
+WordPress prouvé indépendamment et exports réellement restreints au périmètre.
+Le navigateur vérifie la création des deux types de campagnes avec vingt pages
+sur une base isolée (zéro appel API), les deux technologies et les largeurs
+320/390/1 440 px sans débordement ; rapport
+`data/jobs/database-browser-qa-20261130.json`. L'UI et l'aperçu canonique sont
+également vérifiés en lecture seule sur le service réel après redémarrage.
+
+### Reprise après plafond et préparation API pendant les visites — 1 décembre 2026
+
+**Demande explicite :** le propriétaire a relevé ses limites dans l'interface et
+DataForSEO ; les boutons de reprise semblaient sans effet. Il demande que la
+préparation des campagnes puisse avancer pendant les parcours publics.
+
+Le diagnostic réel distingue le budget API des bornes de visite : les recherches
+WooCommerce France et Lyon étaient déjà payées, mais certains lots publics
+avaient épuisé leurs 600 secondes. L'interface proposait une reprise que le
+backend refusait pour l'état terminal `limited`.
+
+**Implémenté :** continuation explicite des seules pages restantes admissibles,
+dans un nouveau lot fini ; aucun compteur précédent n'est remis à zéro. Les
+tentatives consommées, les exclusions humaines, les refus récents, les sources
+et les plafonds de pages sur toute la lignée sont conservés. Une baisse du
+plafond UI sans page admissible est expliquée avant toute mise en file. Les
+résultats API sont réutilisés, sans nouvel achat de recherche.
+
+Un seul orchestrateur prépare les sources API des autres campagnes pendant les
+téléchargements HTTP déjà lancés, avec le même registre et les mêmes quotas.
+Standard attend sa prochaine échéance dans la file au lieu de bloquer le tour ;
+les résultats reçus gardent leur date originale. Les parcours gérés cèdent la
+main après huit pages ; leur pool partagé reste réglable de une à quatre visites.
+Les analyses et les rapports globaux restent successifs : cette séparation ne
+crée pas deux collecteurs autonomes. La confirmation d'activité API repose sur
+l'identité du processus et un état récent ; une pause/annulation UI est relue
+dans la même transaction que l'enregistrement du résultat fournisseur.
+
+**Reprise locale réelle :** arrêt coopératif et redémarrage du service, puis trois
+nouveaux lots liés aux anciens : 21 pages en attente pour WooCommerce, quatre
+pour Lyon. Les quatre pages de Lyon sont reçues et son lot est terminé ; le
+premier tour WooCommerce reçoit huit observations. Le compte fournisseur confirme
+gratuitement **2 USD/jour**, autorisés suivant la demande du propriétaire, sans
+modifier le compte ni le budget UI. Le registre passe de 870 à 871 appels et
+conserve **0,300000 USD engagés** : aucun nouvel achat. Rapport local
+`data/jobs/lanes-cutover-20261201.json`.
+
+Les campagnes dont les parcours sont terminés mais la découverte initiale
+bornée affichent « Parcours terminés · collecte limitée », sans bouton de reprise
+sans objet. La console distingue les phases API des visites. Les 36 contrôles
+JS et la recette navigateur à 390 et 1 440 px passent, sans débordement ni erreur
+console ; rapports `data/jobs/lanes-resume-ui-vm-20261201.json` et
+`data/jobs/lanes-ui-browser-20261201.json`. Les tests couvrent notamment reprise
+idempotente, refus/exclusions, plafond sur la lignée, budget commun, appel API
+pendant un téléchargement avec un seul emplacement, attente Standard et pause
+concurrente de l'interface. Les premières suites complètes passent à la racine
+et dans le sous-dossier : **1 270 tests**, 122,972 s / 140,849 s, journaux
+`data/jobs/lanes-final-full-{root,subdir}-20261201.log`. Le test supplémentaire de
+pause concurrente passe dans la suite ciblée fournisseur (16 tests).
+
+**Validation finale après le correctif de pause et les changements partagés :**
+1 278 tests passent dans les deux chemins prescrits (97,353 s / 88,315 s),
+journaux `data/jobs/lanes-shared-full-{root,subdir}-20261201.log` ; 47 contrôles
+ciblés reprise, ordonnanceur, erreurs publiques et coffre passent également.
+Le dernier redémarrage coopératif conserve la même file, répond HTTP 200 et
+charge la correction transactionnelle ; rapport local
+`data/jobs/lanes-final-restart-20261201.json`. Le suivi compact confirme un seul
+travail géré actif, un autre en file et le processus vivant. Les analyses et
+rapports globaux restent successifs, avec un délai possible entre deux tours.
+
+Le suivi de la console et le résumé agent affichent la phase de parcours
+enregistrée par le collecteur. Le travail de contrôle publie un seul inventaire
+après chaque tour. La recherche d'anciens constats qui sert à ordonner les
+liens publiés se fait hors de la transaction d'écriture. Une connexion de
+téléchargement peut ainsi enregistrer un GET pendant cette lecture.
+
+Après reprise des parcours, Lyon a traité ses quatre pages restantes.
+WooCommerce a terminé ses 21 tâches, dont 16 abouties et cinq avec une
+erreur locale de collecte. Le verrou SQLite a été reproduit sur une fixture
+avec deux connexions, mais le registre historique ne contient pas le code
+SQLite précis de ces cinq erreurs. Elles restent des observations sans
+réponse exploitable sur l'état des pages. La console locale a redémarré et
+le suivi confirme la reprise de la collecte historique.
+
+L'écran Campagnes affiche le suivi avant les formulaires. Ses filtres
+regroupent les campagnes actives, en attente, à vérifier et terminées.
+Chaque carte sépare les résultats de recherche des vérifications de pages
+et précise les sites WordPress retenus. Les pages sont dédupliquées par URL
+sur les lots de la campagne, y compris leurs continuations. Les dates, les
+actions de reprise et l'export se consultent sur la carte. La file des
+revérifications et des exports est visible séparément.
+
+La recette Playwright couvre les filtres, la pagination, les formulaires,
+la persistance des détails ouverts et les actions simulées de pause et de
+reprise. Aucun débordement à 320, 390 et 1 440 px. Les 1 286 tests passent
+depuis les deux dossiers prescrits. Les journaux sont
+`data/jobs/campaign-screen-full-{root,subdir}-20261201.log`. Après redémarrage,
+l'interface répond et l'API expose des compteurs propres aux 26 campagnes
+enregistrées. Le suivi confirme la présence du collecteur sur les parcours.
+
+### Découverte Firecrawl et campagnes multifournisseurs — 1er décembre 2026
+
+Le connecteur Firecrawl Search v2 réutilise le coffre, le registre d’appels, la
+file gérée et les parcours de découverte existants. La console choisit le
+fournisseur par campagne et présente les crédits Firecrawl confirmés ou réservés.
+Les campagnes d’agences et les campagnes métier par ville partagent le corpus et
+gardent chacune leurs preuves. Le test de cohabitation couvre une recherche
+Firecrawl exécutée pendant l’attente d’un résultat DataForSEO Standard.
+
+Le compte a confirmé 1 000 crédits avant l’essai. Trois campagnes locales ont
+terminé leurs neuf recherches pour 48 crédits confirmés. Elles ont conservé
+222 résultats sourcés sur 141 hôtes distincts après regroupement de `www`, dans
+les catégories portfolios WordPress (Belfort, Épinal, Blois), centres équestres
+(Pau, Tarbes, Rodez) et lieux de réception (Niort, Cholet, Cahors). Les visites
+et les qualifications avancent dans la file. À 15 h 21 UTC, 24 hôtes avaient une
+observation publique dans ces campagnes et deux portaient une détection WordPress.
+Les 1 281 tests passent depuis les deux répertoires prescrits. Le formulaire de
+la console a été vérifié dans le navigateur. Le [guide des sources](docs/DISCOVERY_SOURCES.md#firecrawl-search--intégration-du-1er-décembre-2026)
+décrit les bornes et le traitement des résultats.
+
+La reprise du 1er décembre a retrouvé les neuf recherches Firecrawl terminées.
+Cinq lots de visites avaient atteint leur limite locale de 300 secondes.
+Les trois campagnes ont remis 115 pages admissibles en file via la commande
+de reprise. Le collecteur a enregistré des observations dans le premier
+nouveau lot. Le registre conserve neuf recherches Firecrawl. Le suivi
+identifie la vague historique et renvoie vers la liste des campagnes.
+
+### Relance de la file et nouvelles campagnes — 2 décembre 2026
+
+**Demande explicite :** relancer le traitement et créer des campagnes
+complémentaires pertinentes. La relance locale utilise la base existante et le
+coffre configuré ; aucun réglage de compte, secret, plafond ou compteur n'a été
+modifié. Le service écoute uniquement sur `127.0.0.1:8766`, avec un worker
+supervisé. L'ancienne vague régionale est terminée et n'a pas été réachetée.
+
+Deux campagnes Firecrawl limitées disposent encore de parcours publics admissibles :
+centres équestres (Pau, Tarbes, Rodez), 12 pages ; lieux de réception (Niort,
+Cholet, Cahors), 5 pages. Les demandes de continuation sont enregistrées via
+l'action existante, avec les bornes et preuves antérieures conservées.
+Les parcours Lyon et portfolios Belfort/Épinal/Blois n'ont plus de page restante
+admissible et n'ont pas été relancés artificiellement.
+
+Cinq campagnes ordinaires complémentaires, créées avec clés d'idempotence :
+
+- Firecrawl, agences WordPress et références : Haguenau, Sélestat, Sarrebourg ;
+- DataForSEO Standard, agences WordPress : Pontarlier, Roanne, Romans-sur-Isère ;
+- Firecrawl, photographes : Vannes, Saint-Malo, Angers ;
+- DataForSEO Business Listings, organismes de formation : 30 fiches France ;
+- Firecrawl, écoles de musique : Mâcon, Vienne, Bourg-en-Bresse.
+
+Première passe à cinq pages/site, 120 GET et 300 secondes par lot de découverte
+au maximum, sous les plafonds existants. Firecrawl : 20 résultats demandés par
+recherche, borne estimée de 36 crédits au total. DataForSEO : estimation nominale
+de 0,0246 USD pour les quatre recherches, hors éventuels écarts fournisseur.
+Ces choix couvrent des zones nouvelles pour les portfolios et diversifient les
+parcours publics de présentation, de contact et d'inscription. Il ne s'agit pas
+de recherches de failles ou de tests de sécurité.
+
+**Vérification de la relance :** HTTP 200 en local, un serveur et un worker
+supervisé ; 17 pages de continuation et cinq nouveaux travaux enregistrés.
+Registre avant mise en file et juste après : 889 appels, 0,300000 USD engagés.
+Le début de traitement a enregistré deux observations et un contrôle de crédits
+Firecrawl suivi d'une recherche terminée. Les résultats de l'ensemble des
+campagnes restent à collecter ; la file tourne en arrière-plan.
+Rapport local : `data/jobs/relaunch-20261202.json`.
+
+### Cumul des parcours et essai Firecrawl Map/Scrape — 2 décembre 2026
+
+**Demande explicite :** corriger la confusion entre cumul et fraîcheur ; évaluer
+les autres endpoints Firecrawl. Le rapport du 1er décembre à 22:28 UTC comptait
+1 302 parcours récents et 25 anomalies ; celui du 2 décembre à 09:59 UTC
+811 et 10. La fenêtre de 48 heures expliquait la baisse, sans perte de preuves.
+
+**Livré :** le bilan conserve les sites éligibles dédupliqués déjà contrôlés, dont
+récents et anciens, et distingue les jamais contrôlés. Le nombre de constats
+anciens est un agrégat conservateur des dernières observations admissibles, sans
+nouvelle sélection ni dossier courant : une observation ultérieure qui contredit
+le constat, un refus, une exclusion et une preuve manquante ne sont pas effacés.
+Les compteurs stricts récents et les sélections existantes restent inchangés.
+Console et suivi indiquent la fraîcheur et séparent les valeurs inconnues d'un
+zéro. Voir [MONITORING.md](docs/MONITORING.md).
+
+Recalcul réel hors collecte (47,41 s) : 2 096 sites WordPress éligibles, 2 067
+déjà contrôlés, dont 810 récents et 1 257 anciens ; 29 jamais contrôlés,
+10 constats récents et 63 constats anciens agrégés. Registre inchangé pendant
+le recalcul (921 appels, 0,324600 USD engagés). Console redémarrée, HTTP 200,
+API du suivi vérifiée et worker actif sur la file conservée.
+Reçu : `data/jobs/historical-metrics-live-20261202.json`.
+
+**Firecrawl :** la documentation confirme les options Search, Map, Scrape,
+Batch Scrape et Crawl, avec des coûts distincts. Le pilote fixe
+`scripts/firecrawl_docs_smoke.py`, sur la documentation du fournisseur uniquement,
+a effectué trois appels : contrôle de solde, Map (10 liens, 0,811 s) et Scrape
+(page 200, 23 liens, 2,938 s). Aucun résultat n'a été ajouté au corpus ; les
+deux crédits nominaux restent réservés faute de reçu de consommation détaillé.
+Aucune modification de compte ni activation de crawl large. Le
+[guide des sources](docs/DISCOVERY_SOURCES.md#évaluation-des-autres-endpoints--2-décembre-2026)
+distingue capacité vérifiée, droits à vérifier et rendement non démontré.
+
+**Validation :** 1 291 tests à la racine (106,881 s), les cinq tests supplémentaires
+du pilote exécutés isolément depuis les deux chemins, 1 296 tests depuis
+`wp_public_triage/` (87,949 s). Journaux
+`data/jobs/historical-metrics-{root,subdir}-20261202.log`. Les nouvelles
+régressions couvrent vieillissement, alias, preuves manquantes, observation
+plus récente, incidents anciens hors liste, ancien inventaire sans cumul,
+UI et réservations du pilote. Recette navigateur synthétique 320/390/900/1440 px
+sans débordement. La production locale reste en fonctionnement avec un seul
+orchestrateur ; aucune collecte supplémentaire n'a été utilisée pour recalculer
+les compteurs.
+
+### Lisibilité des incidents et diversité des recherches — 2 décembre 2026 (suite)
+
+Sur la capture du propriétaire, la liste récente contenait un incident prioritaire,
+zéro autre signal et neuf 404 mineures ; l'historique de 63 constats était relégué
+au pied de page. L'écran affiche dorénavant, au-dessus des cartes, le total
+récent dans sa fenêtre de fraîcheur et le compte historique séparé, avec leurs
+dates respectives. Les filtres, leur total et le badge prioritaire sont
+explicites. Le classement et la liste restent inchangés, et un compteur incomplet
+reste inconnu.
+
+Les cartes de découverte des campagnes ordinaires affichent aussi les hôtes
+distincts normalisés, les entrées supplémentaires sur le même hôte et les URL
+non normalisables. Calcul borné à partir des résultats réellement reçus de la
+campagne, en lecture seule et sans changer les provenances ; cette mesure ne
+représente pas des entreprises effectivement identifiées.
+
+**Bilan terrain en lecture seule, 10:32 UTC :** 10 campagnes ordinaires et leurs
+27 recherches reçues, sans relance. Firecrawl agences : 112 résultats, 83 hôtes
+distincts, 24 crédits ; Firecrawl métier : 278 résultats, 174 hôtes distincts,
+60 crédits. DataForSEO agences : 48 résultats, 32 hôtes distincts, 0,003 USD ;
+DataForSEO métier : 38 résultats, 31 hôtes distincts, 0,0024 USD. Ces agrégats
+dédupliquent au sein d'un canal et d'un fournisseur ; les volumes demandés, zones,
+et états de découverte diffèrent, donc aucune conclusion causale sur le
+rendement relatif. Le bilan `data/jobs/search-provider-aggregate-20261202.json`
+distingue candidats sourcés, périmètres achevés et recouvrements, sans liste
+de cibles ni nouveau contrôle.
+
+Console redémarrée après vérification qu'aucun appel API n'était en vol.
+Réponse HTTP 200, worker confirmé présent et API réelle : 10 dossiers récents à
+la date du contrôle (1 prioritaire, 0 autre signal, 9 mineurs), agrégat ancien
+63, fenêtre 48 h. Les compteurs de campagne ont été vérifiés sur la base
+réelle, sans nouveau coût pour le calcul. Recette navigateur synthétique à
+320, 390, 900 et 1 440 px sans débordement ni erreur JS.
+
+**Validation finale :** 1 298 tests passent dans chacun des deux chemins
+prescrits (90,708 s / 88,686 s), journaux
+`data/jobs/incidents-discovery-quality-{root,subdir}-20261202.log`.
+
+### Vue d'ensemble et temps de chargement Corpus — 2 décembre 2026 (suite)
+
+**Demande du propriétaire :** afficher en priorité les informations sur tout
+le corpus à la page Incidents, les constats récents en dessous, avec courbes
+de détection et d'analyse ; le chargement du Corpus était devenu inutilisable.
+
+**Livré :** inventaire global (identités recensées, WordPress éligibles,
+parcours cumulés, anciens et jamais contrôlés, total agrégé des constats
+conservés) avant les dossiers récents. Ces deux ensembles de constat, ancien
+et récent, ne sont additionnés que dans le même inventaire et ne constituent
+pas une confirmation de leur état actuel. Aucun changement des listes ou
+sélections de dossiers récents.
+
+Deux graphiques SVG accessibles présentent les WordPress éligibles et les
+parcours cumulés/récents, avec table datée, ruptures pour données inconnues
+et actualisation bornée. `inventory_history.py` conserve atomiquement les
+agrégats des publications et récupère les anciens points réellement retenus
+dans les manifestes. La provenance temporelle du checkpoint est distinguée
+de celle d'une publication ; compaction des seuls points agrégés à 2 048,
+projection bornée (120 par défaut, 500 au maximum) dans l'API authentifiée
+`/api/manage/inventory-history`. Aucune reconstruction artificielle.
+
+**Corpus :** le mode compact ne construit plus toute l'arborescence des
+parcours/façades, ni ne désérialise leurs corps HTML pour les badges. Il
+regroupe observations, relations et listes, et ne consulte les empreintes
+des copies non analysées que lorsque la preuve en dépend. Projection
+synthétique comparée à la projection du rapport complet. La vue pagine
+100 lignes (recherche et filtres globaux), évite les requêtes superposées et
+vérifie la révision légère avant un rechargement. Les fiches et exports
+conservent leur contrat complet.
+
+**Mesures réelles :** avant optimisation, HTTP /api/state en mode compact
+n'a pas répondu dans 100 secondes. Après déploiement, même endpoint HTTP
+200 avec 5 374 fiches, 5 179 336 octets, en **2,938 s**. Les mesures directes
+ont donné 7,274 s puis 3,545 s en lecture chaude ; une fiche complète
+mesurée séparément en 4,83 s. Les conditions d'I/O et la progression du
+collecteur ne sont pas identiques (mesures indicatives, pas garantie de
+latence). Recette de pagination synthétique 250 fiches : pages 100/100/50,
+recherche globale, sélection conservée et polling sans chevauchement ;
+320/390/1440 px sans débordement ni erreur JS.
+
+Recalcul hors collecte : 5 374 identités Corpus, 2 165 WordPress éligibles,
+2 104 déjà contrôlés dont 828 récents, 1 276 anciens et 61 jamais contrôlés.
+10 constats récents et 63 anciens agrégés, 20 points historiques. Registre
+inchangé (921 appels / 0,324600 USD) ; 45 analyses source encore manquantes
+au calcul sans préparation. Après redémarrage, HTTP 200, suivi et worker
+vérifiés ; historique 20 points, 8 678 octets en 0,004 s. Le worker poursuit
+les campagnes. Les méta-compteurs restent datés, sans nouvelle requête réseau
+pour le recalcul. Rapport `data/jobs/global-inventory-live-20261202.json`.
+
+**Validation :** 1 305 tests racine (101,929 s), puis suite compacte ciblée
+de 5 tests incluant les deux nouvelles régressions, 1 307 tests dans le
+sous-dossier (89,677 s). Journaux
+`data/jobs/global-inventory-fast-corpus-{root,subdir}-20261202.log`.
+Comparaison réelle sur un instantané readonly : égalité exacte des projections
+du noyau Corpus sur 5 381 fiches avant/après mode compact (3,13 s / 2,037 s).
+Recette globale Incidents/graphes à 320/390/900/1440 px sans débordement ni erreur
+JS et tests des valeurs nulles, de la période, de l'échantillon et de
+l'actualisation.
+
+### Répertoire commercial rapide et essai Search Firecrawl — 2 décembre 2026 (après-midi)
+
+**Demande du propriétaire :** retrouver et examiner plus rapidement les
+prospects, sans attendre le corpus entier, et poursuivre les essais
+Firecrawl. La nouvelle page `/prospects` est indépendante de la liste
+d'incidents : elle affiche les identités commerciales avec preuves datées,
+distinguant identité observée, nom revendiqué et indéterminé, provenance,
+canal et décisions humaines. Aucun score de failles, signal technique,
+URL problématique de tiers ni sélection d'incidents n'est utilisé pour
+désigner des prospects. Les sources techniques et non admissibles sont
+écartées ; les références et relations commerciales ne sont pas assimilées.
+
+**Implémenté :** API authentifiée `/api/manage/prospects`, projection SQL
+paginée et bornée, 25 ou 50 lignes dans l'interface, filtres de canal,
+décision, nom/hôte et ordre chronologique ou alphabétique ; trois preuves
+commerciales au maximum par fiche, sans notes libres ou corps de page.
+L'UI ne requiert ni snapshot du corpus, ni inventaire ou rapport d'incidents,
+ni polling systématique. La navigation commune inclut cette vue. Le classement
+des campagnes ne confond plus un lot clôturé par une limite avec zéro page
+restante et les travaux réellement à poursuivre.
+
+**Mesure réelle :** HTTP 200 après redémarrage ; 4 408 identités admissibles,
+25 fiches pour 19 027 octets en 1,378 s ; filtre entreprise 449 identités,
+50 fiches pour 34 420 octets en 1,246 s. Il s'agit de candidats et non d'un
+nombre d'entreprises confirmées. Aucun achat ou visite nécessaire à cette
+projection. Recette synthétique navigateur à 320/390/900/1440 px sans
+débordement ni erreur JS, pagination/filtrage/état vide et navigation vérifiés.
+
+**Firecrawl :** essai documentaire Search v2 comparant deux profils finis,
+sans exploration des sites de résultats ni insertion dans le corpus.
+Profil simple : 4 résultats documentaires sur 5, 791 caractères descriptifs,
+1,619 s. Profil restriction de domaine + Highlights : 5 sur 5,
+10 758 caractères, 8,748 s. Quatre crédits confirmés, zéro incertain,
+contrôle de solde gratuit. Le résultat ne sépare pas les deux effets et
+ne démontre pas un rendement commercial ; [guide des sources](docs/DISCOVERY_SOURCES.md).
+Rapport agrégé `data/jobs/firecrawl-search-smoke-20261202.json`.
+Le service local et le worker ont repris la file conservée.
+
+**Validation finale :** 1 318 tests depuis la racine (96,008 s), puis sept
+tests ciblés Prospects/UI incluant le test ajouté de lien métier publié
+figé ; 1 319 tests dans le sous-dossier (106,806 s). Journaux
+`data/jobs/prospects-search-{root,subdir}-20261202.log`.
+Registre après l'essai : 924 appels, 0,324600 USD engagés ; quatre crédits
+Firecrawl confirmés. HTTP local et worker actifs.

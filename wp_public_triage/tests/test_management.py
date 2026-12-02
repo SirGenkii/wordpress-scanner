@@ -77,6 +77,26 @@ class ManagementTests(unittest.TestCase):
             {"kind": "business", "city": "Paris", "activity": "camping"}])
         self.assertEqual(self.store.one("SELECT COUNT(*) n FROM relations")["n"], 0)
 
+    def test_page_ceiling_twenty_keeps_default_five_and_accepts_explicit_deep_requests(self):
+        set_limits(self.store, {"max_pages_per_site": 20})
+        default = self.campaign()
+        deep = self.campaign(name="Contrôle approfondi", limits={"pages_per_site": 20})
+        self.assertEqual(default["payload"]["limits"]["pages_per_site"], 5)
+        self.assertEqual(deep["payload"]["limits"]["pages_per_site"], 20)
+        _, site = additional_parent(self.store)
+        recheck = create_recheck(self.store, {"site_id": site, "mode": "paths", "limits": {"pages_per_site": 20}})
+        self.assertEqual(recheck["payload"]["limits"]["pages_per_site"], 20)
+        for value in (0, 21, True, "20", 20.0):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.campaign(limits={"pages_per_site": value})
+        self.assertEqual(self.store.api_totals()["calls"], 0)
+
+    def test_lower_operator_page_ceiling_still_applies_to_defaults_and_deep_requests(self):
+        set_limits(self.store, {"max_pages_per_site": 3})
+        self.assertEqual(self.campaign()["payload"]["limits"]["pages_per_site"], 3)
+        with self.assertRaises(ValueError):
+            self.campaign(limits={"pages_per_site": 4})
+
     def test_job_pause_resume_cancel_never_erases_underlying_work(self):
         job = self.campaign()
         before = job["payload"]

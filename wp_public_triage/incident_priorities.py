@@ -413,7 +413,8 @@ def _incident_catalog(store, *, group="all", limit=25, offset=0, as_of=None):
             classified.append((case, classification))
     classified.sort(key=lambda pair: (pair[1]["rank"], -max((_date(s["observed_at"]).timestamp() for s in pair[0]["signals"]), default=0), pair[0]["canonical_site_id"]))
     result.update(available=True, report_generated_at=report["generated_at"], total=len(classified),
-                  report_stale=_date(report["generated_at"]) < cutoff, review_scan_truncated=truncated)
+                  report_stale=_date(report["generated_at"]) < cutoff, review_scan_truncated=truncated,
+                  max_age_hours=hours)
     result["cases"] = [_compact_case(case, classification) for case, classification in classified[offset:offset + limit]]
     reached = offset + len(result["cases"])
     result["next_offset"] = reached if reached < len(classified) else None

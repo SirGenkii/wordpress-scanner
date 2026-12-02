@@ -3,7 +3,8 @@
 // Shared navigation only. Each view keeps its own controller and data requests.
 (() => {
   const page = document.body.dataset.workspace;
-  if (!["console", "corpus", "monitor"].includes(page)) return;
+  if (!["console", "corpus", "monitor", "prospects"].includes(page)) return;
+  const standalone = ["corpus", "monitor", "prospects"];
   const make = (tag, className, label) => {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -13,6 +14,7 @@
   const paths = {
     incidents: "M5 21V4m0 0c5-4 9 4 14 0v10c-5 4-9-4-14 0",
     corpus: "m12 3 10 5-10 5L2 8l10-5ZM3 12l9 5 9-5M3 17l9 5 9-5",
+    prospects: "M5 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M14 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM17 5a3 3 0 0 1 0 6m2 4a4 4 0 0 1 2 4v2",
     campaigns: "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z",
     monitor: "M2 12h5l3-8 4 16 3-8h5",
     exports: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
@@ -29,6 +31,7 @@
   const items = [
     ["incidents", "Incidents à examiner", "/#incidents"],
     ["corpus", "Corpus de sites", "/corpus"],
+    ["prospects", "Prospects", "/prospects"],
     ["campaigns", "Campagnes", "/#campaigns"],
     ["monitor", "Suivi de la collecte", "/monitor"],
     ["exports", "Exports pour les agents", "/#exports"],
@@ -45,9 +48,9 @@
     const settings = make("nav", "configuration-nav"); settings.setAttribute("aria-label", "Configuration");
     for (const [key, label, url] of items) {
       const link = make("a", "nav-link");
-      link.href = page === "console" && !["corpus", "monitor"].includes(key) ? url.slice(1) : url;
+      link.href = page === "console" && !standalone.includes(key) ? url.slice(1) : url;
       link.dataset.workspacePage = key;
-      if (page === "console" && !["corpus", "monitor"].includes(key)) link.dataset.page = key;
+      if (page === "console" && !standalone.includes(key)) link.dataset.page = key;
       link.append(icon(key), make("span", "nav-label", label));
       if (page === "console" && key === "incidents") {
         const count = make("span", "nav-count"); count.id = "nav-priority-count"; count.hidden = true; link.append(count);
@@ -77,19 +80,19 @@
   if (header) {
     const breadcrumb = make("div", "breadcrumb", "WordPress");
     const separator = make("span", "", "/"); separator.setAttribute("aria-hidden", "true");
-    const title = make("strong", "", page === "corpus" ? "Corpus de sites" : page === "monitor" ? "Suivi de la collecte" : "Incidents");
+    const title = make("strong", "", page === "corpus" ? "Corpus de sites" : page === "monitor" ? "Suivi de la collecte" : page === "prospects" ? "Prospects" : "Incidents");
     title.id = "breadcrumb-page"; breadcrumb.append(separator, title);
     const actions = make("div", "topbar-right");
     if (page === "console") {
       for (const id of ["connection-label", "refresh-console"]) {
         const control = document.getElementById(id); if (control) actions.append(control);
       }
-    } else actions.append(make("span", "workspace-context", "Collecte et analyse"));
+    } else actions.append(make("span", "workspace-context", page === "prospects" ? "Répertoire commercial" : "Collecte et analyse"));
     header.replaceChildren(breadcrumb, actions);
   }
   const setActive = () => {
     const requested = location.hash.slice(1);
-    const selected = page === "console" ? (items.some(([key]) => key === requested && !["corpus", "monitor"].includes(key)) ? requested : "incidents") : page;
+    const selected = page === "console" ? (items.some(([key]) => key === requested && !standalone.includes(key)) ? requested : "incidents") : page;
     for (const link of document.querySelectorAll("[data-workspace-page]")) {
       const active = link.dataset.workspacePage === selected;
       link.classList.toggle("active", active);

@@ -86,6 +86,7 @@ def is_standard_business_search(config):
     """Recognize the two existing paid business scopes without changing either."""
     if (not isinstance(config, dict) or config.get("channel") != "business"
             or config.get("search_mode") != "standard" or config.get("direct_discovery_kind")
+            or config.get("search_provider") == "firecrawl"
             or config.get("search_preset") or config.get("append_city", True) is not True):
         return False
     city, activity = config.get("city"), config.get("activity")
@@ -158,12 +159,23 @@ def _business_batch(store, batch_id):
     if batch["source"] != "business" or config.get("channel") != "business" or config.get("search_mode") != "standard":
         raise ValueError("Le lot n'est pas une recherche directe d'entreprises Standard")
     imported = config.get("direct_discovery_kind") == "public-business-links-1"
+    database = bool(config.get("database_discovery_kind") or config.get("database_source"))
+    if database:
+        from .database_discovery import validate_database_discovery_configuration
+        validate_database_discovery_configuration(config)
+    if config.get("discovery_profile_kind") or config.get("search_profile"):
+        from .discovery_profiles import validate_discovery_profile_configuration
+        validate_discovery_profile_configuration(config)
     if imported:
         from .public_business_links import validate_child_structure
         validate_child_structure(config)
-    if not isinstance(config.get("queries"), list) or len(config["queries"]) != (0 if imported else 1):
+    if not isinstance(config.get("queries"), list) or len(config["queries"]) != (0 if imported or database else 1):
         raise ValueError("Une seule requête est autorisée par lot d'entreprises")
     for key, maximum in BUSINESS_LIMITS.items():
+        if database:
+            maximum = {"max_businesses": 100, "max_gets": 300}.get(key, maximum)
+        elif config.get("search_provider") == "firecrawl" and key == "max_businesses":
+            maximum = 50
         value = config.get(key)
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError("Limite d'entreprises invalide : " + key)
@@ -235,6 +247,15 @@ def _record_business_page(store, task, page):
                   and not page.get("compressed") and not page.get("raw_expired")
                   and isinstance(page.get("text"), str) and content_type in {"", "text/html", "application/xhtml+xml"})
         result = extract_business(page["final_url"], page["text"], city=batch["city"], activity=config["activity"]) if usable else _empty_identity(page, "Contenu d'identification non observé ou inexploitable")
+        if ((config.get("discovery_profile_kind") and config.get("profile_city") is None)
+                or config.get("database_discovery_kind")):
+            # A France search scope is not a city of establishment. Keep any
+            # observed addresses as evidence, without asserting a local match.
+            result = {**result, "location_state": "ambiguous" if result.get("location_state") == "ambiguous" else "unknown", "qualified": False,
+                      "other_address_evidence": [*result.get("other_address_evidence", []),
+                                                 *result.get("address_evidence", [])],
+                      "address_evidence": [], "limitations": [*result.get("limitations", []),
+                          "Portée de recherche France : aucune ville d’implantation sélectionnée"]}
         partial = bool(page.get("truncated") or result.get("coverage", {}).get("limits_reached") or result.get("coverage", {}).get("challenge"))
         if partial:
             result = {**result, "identity_state": "candidate", "activity_state": "unknown", "location_state": "unknown",
@@ -390,10 +411,15 @@ def reextract_business(store, batch_id):
 
 def run_business(store, batch_id, client=None, collector=collect_page, progress=print, stop_after=None):
     """Recherche Standard puis collecte bornée, réutilisation et checkpoints communs."""
+    from .collection_schedule import checkpoint_limit, scheduled_collection
     initial = _business_batch(store, batch_id)
     if stop_after is not None and (type(stop_after) is not int or stop_after < 1):
         raise ValueError("stop_after doit être un entier positif")
+    stop_after = checkpoint_limit(stop_after)
     imported = initial["config"].get("direct_discovery_kind") == "public-business-links-1"
+    database = bool(initial["config"].get("database_discovery_kind"))
+    firecrawl = initial["config"].get("search_provider") == "firecrawl"
+    standard = not (imported or database or firecrawl)
     if imported:
         from .public_business_links import validate_child
         validate_child(store, batch_id)
@@ -408,22 +434,58 @@ def run_business(store, batch_id, client=None, collector=collect_page, progress=
             raise BudgetExceeded("Durée totale du lot d'entreprises atteinte")
         with store.transaction():
             store.db.execute("UPDATE batches SET active_started_at=?,state='running' WHERE id=?", (time.time(), batch_id))
-        if not imported and client is None:
+        if standard and client is None:
             raise ProviderError("Identifiants API requis pour ce lot d'entreprises")
         # Ne pas payer une tâche neuve que le registre ne permettrait même pas
         # de consulter une fois. Une reprise déjà soumise garde ses derniers
         # appels disponibles pour disponibilité/récupération, sans resoumission.
-        submitted = store.one("SELECT id FROM api_calls WHERE batch_id=? AND operation='search_submit' AND query=?", (batch_id, config["queries"][0])) if not imported else None
-        if not imported and submitted is None:
+        submitted = store.one("SELECT id FROM api_calls WHERE batch_id=? AND operation='search_submit' AND query=?", (batch_id, config["queries"][0])) if standard else None
+        if standard and submitted is None:
             account = store.one("SELECT id FROM api_calls WHERE batch_id=? AND operation='account' AND query='account'", (batch_id,))
             required_calls = 3 + (0 if account else 1)
             if store.api_totals()["calls"] + required_calls > store.api_call_limit(batch_id):
                 raise BudgetExceeded("Appels API restants insuffisants pour soumettre puis récupérer une recherche d'entreprises")
-        if not imported:
+        if database:
+            from .database_discovery import discover_database
+            discover_database(store, batch_id, client, deadline, progress)
+        elif firecrawl:
+            from .firecrawl import load_discoveries
+            load_discoveries(store, batch)
+        elif standard:
             discover_agencies(store, batch_id, client, deadline, progress)
         _seed_businesses(store, batch_id)
         _cancel_excluded_pending(store, batch_id, business_report(store, batch_id)["excluded_targets"])
-        while True:
+        from .parallel_collection import public_concurrency, run_pending_pages
+        parallel = public_concurrency(store) if collector is collect_page else 1
+        use_pool = collector is collect_page and (parallel > 1 or scheduled_collection())
+        if use_pool:
+            def complete_page(task, page):
+                _record_business_page(store, task, page)
+                with store.transaction():
+                    store.db.execute("UPDATE batches SET elapsed_seconds=?,active_started_at=? WHERE id=?",
+                                     (batch["elapsed_seconds"] + time.monotonic() - started, time.time(), batch_id))
+
+            before_select, reservation_factory = None, None
+            if imported:
+                from .public_business_links import (
+                    PublicBusinessReservation, cached_public_business_page, cancel_rejected_pending,
+                )
+
+                def before_select():
+                    validate_child(store, batch_id)
+                    cancel_rejected_pending(store, batch_id)
+
+                cached_page = lambda task: cached_public_business_page(store, task, config)
+                reservation_factory = PublicBusinessReservation
+            else:
+                cached_page = lambda task: _cached_page(store, task, config)
+            processed = run_pending_pages(store, batch, deadline=deadline, progress=progress,
+                                          cached_page=cached_page, completed=complete_page,
+                                          concurrency=parallel, stop_after=stop_after,
+                                          before_select=before_select, reservation_factory=reservation_factory)
+            if stop_after is not None and processed >= stop_after:
+                state = "paused" if store.one("SELECT id FROM tasks WHERE batch_id=? AND state='pending' LIMIT 1", (batch_id,)) else "complete"
+        while not use_pool:
             if imported:
                 from .public_business_links import cancel_rejected_pending
                 validate_child(store, batch_id)

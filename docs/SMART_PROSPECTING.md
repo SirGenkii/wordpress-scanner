@@ -825,3 +825,297 @@ sans observation factice ou tentative HTTP. Les clients, sources explicites,
 provenances mixtes et tâches déjà observées restent sous leur politique
 initiale. Aucun des 13 fichiers historiques AlezPC n'est effacé ou requalifié
 par ce choix ; aucun fichier de ce type n'était encore en attente au relevé.
+
+## Essais proposés le 30 novembre, après lecture des pilotes
+
+Les trois pilotes sont terminés. Les sites WordPress ci-dessous sont de nouveaux
+groupes depuis le gel du 29 novembre à 19:07 UTC, avec alias permanents prouvés
+regroupés et contrôles publics datés. Ce rendement de collecte ne constitue pas
+encore un rendement commercial : aucun de ces sept sites n'est dans la catégorie
+PHP/5xx du rapport strict courant au relevé du 30 novembre à 14:19 UTC.
+
+| Pilote | Candidats | Nouveaux WP prouvés | GET | PHP/5xx | 404 mineures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Couvreur, Valenciennes | 5 | 3 | 28 | 0 | 1 |
+| Camping, Saint-Malo | 7 | 2 | 21 | 0 | 0 |
+| Paysagiste, Thonon-les-Bains | 6 | 2 | 32 | 0 | 0 |
+
+Sources internes : manifestes des vagues, `business_report`, analyses techniques
+conservées, arêtes et analyses de parcours. Aucun corps HTML global ni nouvel
+appel fournisseur n'a été nécessaire pour ce bilan.
+
+**Proposition, non lancée automatiquement :** comparer trois petites campagnes
+indépendantes avec deux villes chacune, plutôt qu'une grande campagne mixte.
+
+| Canal UI | Activité | Villes |
+| --- | --- | --- |
+| Références d'agences WordPress | Sans objet | Haguenau, Saverne |
+| Entreprises par activité | couvreur | Laval, Alençon |
+| Entreprises par activité | camping | Royan, La Rochelle |
+
+Haguenau et Saverne ne figurent pas dans les libellés de villes de recherche
+enregistrés au relevé. Les deux couples couvreur/ville et camping/ville sont
+inédits dans ce canal ; cela ne prouve pas qu'aucun domaine connu ne réapparaisse.
+La déduplication reste nécessaire.
+
+Pour une comparaison initiale : 100 visites et 600 secondes **par lot**, cinq
+pages publiques par site et 50 appels fournisseur maximum par campagne, sous les
+plafonds globaux conservés. Ces bornes par lot ne sont pas un plafond total de
+100 visites sur toute la campagne. Comparer les nouveaux WordPress dédupliqués
+pour 100 visites, les annuaires/doublons, les parcours couverts et les incidents
+PHP/5xx sourcés, en gardant les 404 mineures séparées.
+
+**Profondeur, recommandation distincte :** cinq pages sont un premier tri borné,
+pas une vérification exhaustive. Une seconde passe de 15 à 20 pages ciblées sur
+quelques sites prometteurs serait utile. Le propriétaire a ensuite explicitement
+demandé le relèvement du plafond : les nouveaux contrôles acceptent désormais
+jusqu'à vingt pages, avec cinq par défaut. Les anciennes campagnes gardent leurs
+bornes. Les formulaires et achats ne sont jamais exécutés par ces contrôles publics.
+
+## Axes non géographiques proposés le 30 novembre
+
+**Statut : réflexion demandée, profils proposés et non lancés.** Aucun changement
+du collecteur, appel payant ou nouvelle intégration n'est inclus dans ce cadrage.
+
+Le rapport conservé à 16:38:25 UTC contient dix dossiers prioritaires : sept
+sites avec HTTP 5xx et trois avec avertissements PHP. Sept sont des références
+clientes d'agences, un concerne une agence et deux viennent du preset précis
+`undefined_key_fr`. Ces petits effectifs ne démontrent pas un rendement commercial
+et ces pannes n'ont pas été revérifiées pendant cette réflexion.
+
+Des cas touchent contact, commande, inscription et franchise. WordPress prouvé
+sur la vitrine Families ne démontre pas le CMS de son application en 503. Le
+dernier inventaire lu à 16:45:15 UTC indique 743 WordPress éligibles sans contrôle
+récent de parcours ; cela ne signifie ni panne ni absence d'observation antérieure.
+
+| Axe | Expérience proposée | Précaution de qualification |
+| --- | --- | --- |
+| Fonction du site | Réservation, commande, devis, inscription, billetterie, candidature | Relever les pages publiques et leurs liens publiés ; conserver les erreurs datées sans exécuter de transaction. |
+| Source de liens hors agences | Fiches de fédérations, labels, tourisme, réseaux professionnels ou exposants | Suivre le lien explicitement désigné comme site de l'entreprise ; le CMS de l'annuaire ne qualifie pas le membre. |
+| Erreurs publiques précises | Petit lot de presets PHP observés, exclusion des tutoriels et vérification directe | Deux dossiers prioritaires viennent du preset précis ; trois sondes ordinaires ont produit trente résultats sans nouveau cas de dépannage. |
+| Fonction technique commune | Groupes WooCommerce, réservation ou adhésion observés dans les pages publiques | Une technologie ou une ancienne version ne constitue pas un problème démontré. |
+| Corpus existant et persistance | Parcours encore incomplets, puis seconde observation des PHP/5xx retenus | Qualification sans nouvelle découverte payante ; ce canal n'ajoute pas nécessairement de domaines. |
+
+**Priorité recommandée :** parcours à enjeu du corpus connu et petit échantillon
+de fiches publiant des sites officiels, avec une sonde d'erreurs précise en
+complément. La géographie devient un filtre facultatif, distinct de l'identité
+et de l'implantation constatées.
+
+Séparer le rendement de découverte (nouveaux WordPress dédupliqués pour 100 GET,
+bruit d'annuaires et démos) du rendement de qualification (PHP/5xx actuels et
+reproductibles pour 100 WordPress contrôlés, identité commerciale et temps de
+revue). Les 404 mineures gardent leur catégorie et le besoin reste à confirmer.
+
+La console expose actuellement agences, entreprises et revérifications.
+`error_search` existe en CLI avec des presets fixes ; `public_business_links`
+reste un pilote d'import de trois fiches/destinations. Ces axes nécessitent
+leur branchement explicite dans l'UI et, pour de nouvelles sources, la vérification
+des capacités, conditions et droits de conservation. Le pilote n'autorise pas
+un crawl récurrent indifférencié de répertoires.
+
+Google explique que les URL renvoyant durablement des erreurs 5xx finissent par
+disparaître de l'index, ce qui limite la découverte par seules requêtes d'erreur
+([documentation Google](https://developers.google.com/crawling/docs/troubleshooting/http-status-codes)).
+WordPress décrit séparément la configuration d'affichage des diagnostics PHP
+([documentation WordPress](https://developer.wordpress.org/advanced-administration/security/hardening/display-errors/)).
+
+## Profils DataForSEO sans ville obligatoire — incrément du 30 novembre
+
+**Demande utilisateur :** améliorer les campagnes et utiliser DataForSEO pour
+chercher par secteur ou par d'autres critères que la géographie. **Choix local
+mis en œuvre :** réutiliser le connecteur Google Organic Standard existant, avec
+des profils finis et des requêtes exactes, plutôt qu'ajouter immédiatement un
+autre service payant. Ce branchement complète le cadrage précédent ; il ne
+constitue pas encore une mesure de rendement de ces nouveaux profils.
+
+Dans **Campagnes → Type de campagne**, sept profils sont disponibles :
+
+| Profil | Secteur | Portée et intention |
+| --- | --- | --- |
+| Secteur d'activité | Obligatoire | Rechercher les sites d'un métier et leurs pages de contact. |
+| Réservation et rendez-vous | Facultatif | Rechercher des parcours de réservation et de disponibilités. |
+| Devis et prestations | Facultatif | Rechercher des sites publiant une demande de devis. |
+| Commande en ligne | Facultatif | Rechercher des offres avec commande en ligne. |
+| Inscription et adhésion | Facultatif | Rechercher des organisations proposant une inscription ou une adhésion. |
+| Boutiques WooCommerce | Facultatif | Rechercher une technologie supposée, à confirmer sur les pages du site. |
+| Avertissements PHP publics en .fr | Sans secteur | Utiliser la sonde fixe `undefined_key_fr`, avec filtrage des tutoriels puis vérification directe. |
+
+Les six profils ordinaires acceptent une liste facultative d'au plus douze
+villes. Un champ vide lance une recherche sans ville imposée, ciblée sur la
+France et en français ; « France » n'est pas ajouté artificiellement aux
+mots-clés. Ce ciblage est un contexte de recherche, pas une preuve d'adresse.
+Le métier recherché ne devient pas non plus une activité constatée ; une requête
+WooCommerce ne prouve ni WordPress actuel ni besoin de dépannage. Les preuves
+CMS, identité, activité, adresse et anomalies restent séparées.
+
+L'aperçu affiche les requêtes exactes, leur nombre et le coût nominal des
+soumissions, sans contacter DataForSEO. Chaque profil ordinaire prépare deux
+requêtes à dix résultats au plus chacune : **0,0006 USD par requête**, donc
+**0,0012 USD sans ville**, ou par ville explicitement choisie. Ce montant est
+une estimation des soumissions, pas un prix garanti pour toute l'exécution ;
+les coûts retournés et les plafonds communs restent appliqués.
+([Tarif Google Organic Standard](https://dataforseo.com/pricing/google-serp/google-organic-serp-api).)
+
+La sonde PHP reste distincte, sans secteur ni ville : une requête fixe avec
+`site:.fr`, au coût nominal de **0,003 USD**. DataForSEO applique une majoration
+×5 aux recherches utilisant ces opérateurs ; les champs de secteur et de villes
+n'acceptent donc pas d'opérateurs libres, y compris encodés.
+([Tarifs et paramètres majorés](https://dataforseo.com/pricing/google-serp/google-organic-serp-api),
+[configuration des tâches](https://docs.dataforseo.com/v3/serp/google/organic/task_post/).)
+
+Les profils rejoignent la file persistante existante : découverte, collecte et
+qualification des sites, puis contrôle de leurs pages publiques éligibles. Ils
+conservent leurs requêtes dans le manifeste, reprennent les mêmes lots après
+interruption et réutilisent la déduplication, les provenances, les exclusions
+humaines et les quotas partagés. Les pages sont contrôlées dans la limite
+choisie, cinq par défaut et vingt au maximum, sans soumettre de formulaire ni
+exécuter d'achat. Les PHP/5xx restent séparés des 404 mineures.
+
+**Trois essais recommandés, non lancés automatiquement :** comparer « Devis et
+prestations » avec `traiteur`, « Réservation et rendez-vous » avec `camping`, et
+« Inscription et adhésion » avec `organisme de formation`, en laissant les villes
+vides. Mesurer les nouveaux WordPress dédupliqués, le bruit des plateformes et
+annuaires, puis les incidents PHP/5xx directement vérifiés pour un même budget
+de visites. La pertinence de ces secteurs reste une hypothèse à vérifier.
+
+**Autres API étudiées, non connectées :** Business Listings permet une recherche
+de fiches par catégorie ou mots-clés. Son coût est de **0,012 USD par tâche +
+0,00036 USD par fiche retournée**, soit 0,030 USD pour cinquante fiches. Le lien
+de site officiel devra encore être attribué à l'entreprise et le CMS vérifié.
+([Tarification](https://dataforseo.com/pricing/business-data/business-listings-api),
+[documentation Search](https://docs.dataforseo.com/v3/business_data/business_listings/search/live/).)
+
+Domains by Technology permet de rechercher des domaines classés sous une
+technologie telle que WordPress. Son coût est de **0,012 USD par tâche +
+0,0012 USD par domaine retourné**, soit 0,072 USD pour cinquante domaines. La
+classification fournisseur reste un indice daté, à confirmer sur le site.
+([Tarification Domain Technologies](https://dataforseo.com/pricing/domain-analytics-api/domain-technologies-api),
+[documentation Domains by Technology](https://docs.dataforseo.com/v3/domain_analytics/technologies/domains_by_technology/live/).)
+Ces deux canaux n'ont aucun contrôle de lancement dans l'UI et aucun appel n'a
+été exécuté pour cette passe. Leur intégration demande encore un connecteur,
+des bornes et une validation des conditions de conservation/export ; ils ne
+sont pas présentés comme une capacité disponible du collecteur actuel.
+
+**Validation de l'incrément :** 1 180 tests passent à la racine et dans le
+sous-dossier (93,404 s / 110,096 s). Journaux
+`data/jobs/profile-full-root-20261130.log` et
+`data/jobs/profile-full-subdir-20261130.log`. Les sept profils sont vérifiés
+dans le navigateur ; la création d'une campagne nationale à vingt pages utilise
+uniquement une base synthétique sans worker, avec zéro appel API. Les contrôles
+mobile/ordinateur et le rapport `data/jobs/profile-browser-qa-20261130.json`
+complètent ces tests. Le service local est mis à jour et reprend son plan et sa
+tâche d'origine ; aucune nouvelle campagne n'est créée sur la base réelle pour
+cette validation. Ces vérifications prouvent le branchement, pas le rendement
+commercial des profils.
+
+## Bases DataForSEO intégrées — demande suivante du 30 novembre
+
+**Demande utilisateur :** mettre en place Business Listings et Domains by
+Technology. Les deux sources étudiées dans la section précédente sont désormais
+branchées au connecteur et à la file de campagnes. Cette livraison ajoute deux
+types dans **Campagnes → Bases DataForSEO** ; le statut antérieur « non
+connectées » décrit le cadrage qui l'a précédée.
+
+| Source | Sélection disponible | Requête fournisseur bornée |
+| --- | --- | --- |
+| Fiches d'entreprises par secteur | Onze catégories : traiteurs, campings, organismes de formation, fleuristes, organisation d'événements, hôtels, restaurants, instituts de beauté, plombiers, couvreurs, photographes | Une catégorie, filtre `address_info.country_code = FR` et URL commençant par `http`. |
+| Domaines par technologie | WordPress ou WooCommerce | `technologies: ["WordPress"]` ou `["WooCommerce"]`, filtre `country_iso_code = FR`, mode `as_is`, tri `last_visited,desc`. |
+
+Les identifiants de catégories sont ceux du catalogue officiel, pas des métiers
+français envoyés comme identifiants supposés : `catering_service`, `campground`,
+`training_center`, `florist`, `event_planner`, `hotel`, `restaurant`,
+`beauty_salon`, `plumber`, `roofing_contractor`, `photographer`. Ils ont été vérifiés dans le
+[CSV officiel daté du 2 novembre](https://cdn.dataforseo.com/v3/categories/categories_business_data_business_listings_2026_11_02.csv),
+lié par la [documentation des catégories](https://docs.dataforseo.com/v3/business_data/business_listings/categories/).
+Les noms canoniques viennent du
+[catalogue des technologies](https://docs.dataforseo.com/v3/domain_analytics/technologies/technologies/).
+Le paramètre `technologies` reprend la recherche inverse montrée dans le
+[guide officiel DataForSEO](https://dataforseo.com/blog/website-technologies-with-domain-analytics-api),
+avec les bornes de [Domains by Technology](https://docs.dataforseo.com/v3/domain_analytics/technologies/domains_by_technology/live/).
+
+**Correction de contrat :** la première version `database-discovery-1` envoyait
+des `technology_paths` avec des noms minuscules. La version
+`database-discovery-2` emploie les noms canoniques dans `technologies`. Les anciens
+lots, réponses, clés de requête et coûts restent conservés ; la correction ne
+réécrit pas leur historique et ne soumet pas de nouveau POST à leur reprise.
+Une recherche avec le contrat corrigé appartient à une campagne distincte.
+
+Chaque campagne demande **50 résultats par défaut, de 1 à 100 au maximum**, dans
+une seule requête Live. Aucune pagination automatique ne poursuit le total
+annoncé par le fournisseur. Ce nombre compte les lignes demandées, pas les
+nouveaux sites WordPress garantis : doublons, sites déjà connus, URL absentes ou
+inexploitables et refus de visite peuvent réduire le nombre conservé ou analysé.
+Le filtre d'URL des fiches limite ce bruit sans garantir la validité de chaque
+lien. Une réponse API dépassant **1 Mio** est refusée ; un POST dont l'issue
+reste inconnue conserve sa réservation, sans nouvelle tentative automatique.
+
+L'aperçu du formulaire consulte seulement le serveur local. Il montre la source,
+le filtre, le maximum demandé et le coût réservé prévu :
+
+| Source | Tarif d'une requête | Pour 50 lignes retournées |
+| --- | --- | ---: |
+| Business Listings Search | 0,012 USD + 0,00036 USD par fiche | 0,030 USD |
+| Domains by Technology | 0,012 USD + 0,0012 USD par domaine | 0,072 USD |
+
+Le forfait de **0,012 USD** s'applique à la requête même si elle ne donne aucun
+résultat. La réservation couvre le maximum demandé ; le coût retourné est
+conservé et tout dépassement arrête le lot. Les visites publiques suivantes ne
+sont pas comprises dans ce prix de découverte. Sources :
+[tarifs Business Listings](https://dataforseo.com/pricing/business-data/business-listings-api),
+[tarifs Domain Technologies](https://dataforseo.com/pricing/domain-analytics-api/domain-technologies-api).
+
+Le compte DataForSEO, les accès du coffre, le registre financier commun et les
+limites quotidiennes existantes sont réutilisés. Aucun nouveau compte, crédit,
+plafond ni remise à zéro n'est créé. Les mêmes identifiants de lots et résultats
+conservés servent à la reprise ; un POST échoué ou indéterminé n'est pas répété
+automatiquement. Les éléments normalisés gardent leur provenance, la date de
+l'appel et les dates fournisseur disponibles. Les noms, catégories, coordonnées
+et classifications techniques du fournisseur restent des indications de source,
+distinctes des observations locales d'identité, d'adresse et de CMS.
+
+Les sites rejoignent le canal commun d'identification et de qualification,
+puis les contrôles de pages publiques pour les WordPress éligibles de la
+campagne. Cinq pages restent le défaut ; le propriétaire peut en demander
+jusqu'à vingt, dans ses bornes GET et de durée. Le parallélisme public existant
+et les refus réseau sont conservés. Une classification WordPress ou WooCommerce
+ne démontre aucune anomalie ; les PHP/5xx et les petites 404 restent séparés.
+
+**Conservation et export :** la
+[FAQ juridique DataForSEO](https://dataforseo.com/help-center/quick-answers-to-frequently-asked-legal-questions)
+ne fixe pas de durée générale aux copies du client et distingue l'analyse de
+son espace de la redistribution d'un jeu brut autonome. Les données utiles
+normalisées et analyses restent dans les exports privés de ce projet, avec
+leurs provenances, sans exposer de service API ni revendre un flux fournisseur.
+Les [conditions, notamment §7](https://dataforseo.com/terms-of-service), et les
+droits des sources amont restent applicables. Cette lecture documentaire ne
+constitue pas une validation juridique spécifique de l'usage.
+
+**Vérification réelle du 30 novembre :** le lot Business Listings `7b18ec1b9ea3`
+retourne cinq fiches de campings et cinq sites admissibles pour 0,0138 USD. Une
+première page publique est visitée et WordPress y est détecté ; les autres visites
+restent dans la file. Le premier essai technique `0d2db4e5b3d9`, avec le nom en
+minuscules de l'exemple `technology_paths`, retourne zéro résultat pour le forfait
+de 0,012 USD. Le nom canonique du guide officiel est ensuite utilisé dans un lot
+distinct `adf761d6dc88`, contrat `database-discovery-2` : cinq domaines WordPress
+France sont reçus pour 0,018 USD, et le premier visité est confirmé par le HTML.
+
+Ce dernier résultat annonce **327 436** domaines correspondants dans l'index
+du fournisseur à l'heure de l'appel, pas autant de prospects commercialement
+qualifiés ni d'anomalies. Le coût total des trois recherches est **0,0438 USD**,
+avec six appels comprenant les contrôles gratuits du compte. Les réponses et
+coûts du premier contrat sont conservés sans nouvelle soumission ; l'essai corrigé
+possède sa propre identité persistante. Les rapports locaux sont
+`data/jobs/database-live-smoke-20261130.json` et
+`data/jobs/database-live-canonical-smoke-20261130.json`. L'échantillon ne mesure
+pas encore le rendement des pannes PHP/5xx de ces nouvelles sources.
+
+**Validation locale :** 1 226 tests passent à la racine et dans le sous-dossier
+prescrit, journaux `data/jobs/database-final-root-20261130.log` et
+`data/jobs/database-canonical-full-subdir-20261130.log`. Le test de script
+navigateur infini a reçu une marge de démarrage plus réaliste, vérifiée dans
+les deux contextes sans modifier les délais du produit ; le détail est dans
+la roadmap. Les créations de campagnes, aperçus et vues mobiles/ordinateur
+sont vérifiés sur base synthétique sans collecteur ni API. Le rapport
+`data/jobs/database-browser-qa-20261130.json` conserve ces contrôles. Le service
+réel utilise le contrat canonique et reprend le même plan historique, avec les
+campagnes utilisateur conservées et un seul worker.

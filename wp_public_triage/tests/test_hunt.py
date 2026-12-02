@@ -384,7 +384,7 @@ class HuntTests(unittest.TestCase):
         self.assertEqual(_load(self.store, hunt), saved)
         self.assertEqual(self.store.rows('SELECT * FROM batches'), batches)
         self.assertEqual(len(after['plan_amendments']), 1)
-        for kwargs in ({'max_batches': 401}, {'max_batches': True}, {'pages_per_site': 6}, {'pages_per_site': 4}):
+        for kwargs in ({'max_batches': 401}, {'max_batches': True}, {'pages_per_site': 21}, {'pages_per_site': 4}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 enable_path_expansion(self.store, hunt, **kwargs)
 
@@ -886,10 +886,23 @@ class HuntTests(unittest.TestCase):
 
     def test_invalid_or_unbounded_plan_is_rejected(self):
         for kwargs in ({'target': 51}, {'target': True}, {'growth_rounds_per_source': 4}, {'max_seconds': 86401},
-                       {'cities': ['site:example.org']}, {'pages_per_site': 6}, {'max_check_campaigns': 0}):
+                       {'cities': ['site:example.org']}, {'pages_per_site': 21}, {'pages_per_site': True}, {'max_check_campaigns': 0}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 create_hunt(self.store, **kwargs)
         self.assertEqual(self.store.rows("SELECT * FROM metadata WHERE key LIKE 'hunt:%'"), [])
+
+    def test_twenty_page_hunt_and_expansion_preserve_historical_defaults(self):
+        ordinary = create_hunt(self.store, error_queries=(), cities=[])
+        ordinary_before = _load(self.store, ordinary)
+        self.assertEqual(ordinary_before['config']['pages_per_site'], 3)
+        deep = create_hunt(self.store, error_queries=(), cities=[], pages_per_site=20)
+        self.assertEqual(_load(self.store, deep)['config']['pages_per_site'], 20)
+        self.assertTrue(enable_path_expansion(self.store, deep, pages_per_site=20))
+        saved = _load(self.store, deep)
+        self.assertEqual(saved['config']['path_expansion']['pages_per_site'], 20)
+        self.assertFalse(enable_path_expansion(self.store, deep, pages_per_site=20))
+        self.assertEqual(_load(self.store, deep), saved)
+        self.assertEqual(_load(self.store, ordinary), ordinary_before)
 
     def test_existing_campaign_is_adopted_instead_of_reposting_city_scope(self):
         from wp_public_triage.campaigns import campaign_configuration

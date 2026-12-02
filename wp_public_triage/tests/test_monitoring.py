@@ -115,6 +115,119 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(result["state"], "running")
         self.assertFalse(result["terminal"])
 
+    def _running_task(self, store, url, batch=None):
+        batch = batch or self.batch
+        task = store.enqueue(batch, self.agency, url, "site_page")
+        store.db.execute("UPDATE tasks SET state='running',updated_at=? WHERE id=?", (DATE, task))
+        store.db.execute("UPDATE batches SET state='running',active_started_at=? WHERE id=?", (NOW.timestamp(), batch))
+        return task
+
+    def _parallel_limit(self, store, value=2):
+        store.db.execute("INSERT INTO metadata(key,value) VALUES ('operator_limits',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (dumps({"public_http_concurrency": value}),))
+
+    def test_current_lists_two_real_tasks_separately_from_last_received_observation(self):
+        with Store(self.path) as store:
+            first = self._running_task(store, "https://first.example/contact/")
+            second = self._running_task(store, "https://second.example/devis/")
+            self._parallel_limit(store)
+            last = self._observation(store, 3)
+        current = self.snapshot()["current"]
+        self.assertEqual(current["active_task_count"], 2)
+        self.assertEqual(current["active_site_count"], 2)
+        self.assertEqual(current["concurrency_limit"], 2)
+        self.assertEqual({t["task_id"] for t in current["active_tasks"]}, {first, second})
+        self.assertEqual(current["last_observation"]["observation_id"], last)
+        self.assertNotIn(current["last_observation"]["task_id"], {first, second})
+        self.assertIn(current["url"], {t["url"] for t in current["active_tasks"]})
+        self.assertNotIn("RAW HTML NEVER", json.dumps(current))
+
+    def test_configured_two_slots_does_not_invent_a_second_active_page(self):
+        with Store(self.path) as store:
+            first = self._running_task(store, "https://first.example/contact/")
+            self._parallel_limit(store)
+            store.db.commit()
+        current = self.snapshot()["current"]
+        self.assertEqual(current["active_task_count"], 1)
+        self.assertEqual(current["active_site_count"], 1)
+        self.assertEqual(current["concurrency_limit"], 2)
+        with Store(self.path) as store:
+            store.db.execute("UPDATE tasks SET state='done' WHERE id=?", (first,))
+            store.db.commit()
+        current = self.snapshot()["current"]
+        self.assertEqual(current["active_tasks"], [])
+        self.assertEqual(current["active_task_count"], 0)
+        self.assertEqual(current["concurrency_limit"], 2)
+        self.assertIsNone(current["last_observation"])
+
+    def test_paused_group_manifest_uses_its_running_child_not_an_unrelated_stale_batch(self):
+        with Store(self.path) as store:
+            stale = store.create_batch(configuration(), source="import")
+            self._running_task(store, "https://stale.example/", stale)
+            current_task = self._running_task(store, "https://current.example/")
+            store.db.execute("UPDATE batches SET active_started_at=? WHERE id=?", (NOW.timestamp() + 1000, stale))
+            store.db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", ("anomaly_campaign:owned", dumps({
+                "state": "paused", "groups": [{"batch_id": self.batch, "state": "paused"}]})))
+            self.plan["current"] = {"kind": "paths", "id": "owned"}
+            self._save(store)
+        current = self.snapshot()["current"]
+        self.assertEqual(current["batch_id"], self.batch)
+        self.assertEqual(current["state"], "running")
+        self.assertEqual([t["task_id"] for t in current["active_tasks"]], [current_task])
+        self.assertNotIn("stale.example", json.dumps(current))
+
+    def test_unconfirmed_worker_never_marks_recorded_running_tasks_as_active(self):
+        with Store(self.path) as store:
+            self._running_task(store, "https://first.example/")
+            self._parallel_limit(store)
+            store.db.commit()
+        with Store(self.path, readonly=True) as store:
+            current = monitor_snapshot(store, as_of=NOW, worker_probe=DEAD)["current"]
+        self.assertEqual(current["counts"]["running"], 1)
+        self.assertEqual(current["active_tasks"], [])
+        self.assertEqual(current["active_task_count"], 0)
+
+    def test_current_task_list_is_bounded_and_www_does_not_create_an_extra_site(self):
+        with Store(self.path) as store:
+            for url in ["https://first.example/", "https://www.first.example/contact/",
+                        "https://third.example/", "https://fourth.example/", "https://fifth.example/"]:
+                self._running_task(store, url)
+            store.db.commit()
+        current = self.snapshot()["current"]
+        self.assertEqual(len(current["active_tasks"]), 4)
+        self.assertEqual(current["active_task_count"], 4)
+        self.assertTrue(current["active_tasks_truncated"])
+        self.assertEqual(current["counts"]["running"], 5)
+        with Store(self.path) as store:
+            store.db.execute("UPDATE tasks SET state='done' WHERE url='https://fifth.example/'")
+            store.db.commit()
+        self.assertEqual(self.snapshot()["current"]["active_site_count"], 3)
+
+    def test_managed_campaign_path_phase_resolves_its_own_manifest(self):
+        phase_start = (NOW - timedelta(minutes=2)).isoformat()
+        with Store(self.path) as store:
+            self._running_task(store, "https://current.example/")
+            store.db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", ("anomaly_campaign:owned", dumps({
+                "state": "paused", "groups": [{"batch_id": self.batch, "state": "paused"}]})))
+            self._managed_job(store, state="running", phase="checking_paths", current_path_campaign_id="owned",
+                              worker={"pid": 456, "process_start_ticks": 42, "phase": "checking_paths",
+                                      "phase_started_at": phase_start, "updated_at": DATE})
+        data = self.snapshot()
+        self.assertEqual(data["effective_source"], "managed")
+        self.assertEqual(data["worker"]["phase"], "checking_paths")
+        self.assertEqual(data["worker"]["phase_started_at"], phase_start)
+        self.assertEqual(data["current"]["kind"], "paths")
+        self.assertEqual(data["current"]["batch_id"], self.batch)
+        self.assertEqual(data["current"]["active_task_count"], 1)
+
+    def test_malformed_parallel_setting_is_not_used_as_observed_activity(self):
+        with Store(self.path) as store:
+            self._parallel_limit(store, True)
+            store.db.commit()
+        current = self.snapshot()["current"]
+        self.assertEqual(current["concurrency_limit"], 1)
+        self.assertEqual(current["active_tasks"], [])
+
     def test_liveness_is_not_inferred_from_a_recent_checkpoint(self):
         with Store(self.path, readonly=True) as s:
             dead = monitor_snapshot(s, as_of=NOW, worker_probe=DEAD)
@@ -296,6 +409,32 @@ class MonitoringTests(unittest.TestCase):
             s.db.execute("UPDATE metadata SET value=? WHERE key='managed_inventory'", (dumps({"generated_at": old, "summary": {"count": 99}}),))
             s.db.commit()
         self.assertEqual(self.snapshot()["progress"]["analysis"]["anomaly_sites"], 4)
+
+    def test_recent_and_historical_analysis_counts_are_separate(self):
+        old = self.snapshot()["progress"]["analysis"]
+        self.assertEqual(old["checked_sites"], 8)
+        self.assertIsNone(old["checked_sites_total"])
+        self.assertIsNone(old["stale_anomaly_sites"])
+        self.assertIsNone(old["max_age_hours"])
+        self.assertIsNone(old["corpus_sites_total"])
+        self.plan["last_inventory_at"] = (NOW - timedelta(minutes=2)).isoformat()
+        with Store(self.path) as s:
+            self._save(s)
+            s.db.execute("INSERT INTO metadata VALUES ('managed_inventory',?)", (dumps({
+                "generated_at": DATE,
+                "summary": {"count": 3, "corpus_sites_total": 100, "eligible_wordpress_sites": 30,
+                            "checked_wordpress_sites": 8, "unchecked_wordpress_sites": 22,
+                            "checked_wordpress_sites_total": 18, "checked_wordpress_sites_stale": 10,
+                            "never_checked_wordpress_sites": 12, "stale_anomaly_sites": 4,
+                            "max_age_hours": 48}}),))
+            s.db.commit()
+        current = self.snapshot()["progress"]["analysis"]
+        self.assertEqual(current["corpus_sites_total"], 100)
+        self.assertEqual((current["checked_sites_total"], current["checked_sites"],
+                          current["stale_checked_sites"], current["never_checked_sites"]),
+                         (18, 8, 10, 12))
+        self.assertEqual((current["anomaly_sites"], current["stale_anomaly_sites"], current["max_age_hours"]),
+                         (3, 4, 48))
 
     def test_managed_revision_changes_for_work_and_inventory_but_not_clock_only(self):
         with Store(self.path) as s:

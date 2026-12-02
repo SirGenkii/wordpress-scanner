@@ -213,6 +213,70 @@ class AnalysisExportTests(unittest.TestCase):
             self.assertNotIn(unrelated, ids)
             self.assertIn(self.batch, {row["id"] for row in self.jsonl(zipped, "batches")})
 
+    def test_campaign_discoveries_include_unseeded_results_and_keep_provider_facts(self):
+        from wp_public_triage.corpus_expansion import create_plan
+        other_batch, _ = additional_parent(self.store, "https://other-campaign.example/")
+        facts = {"source": "dataforseo_business_listings", "classification_only": True,
+                 "records": [{"title": "Établissement A"}, {"title": "Établissement B"}]}
+        first = self.store.add_discovery(self.batch, "dataforseo_business_listings", "exact finite query",
+                                         {"url": "https://client.example/", "provider_evidence": facts})
+        unseeded = self.store.add_discovery(self.batch, "dataforseo_business_listings", "exact finite query",
+                                           {"url": "https://unseeded.example/", "title": "Non encore visité"})
+        unrelated = self.store.add_discovery(other_batch, "dataforseo_business_listings", "another query",
+                                            {"url": "https://unrelated-discovery.example/"})
+        campaign = create_plan(self.store, [{"kind": "grow", "parent": self.batch}])
+        _, path = self.build({"scope": "campaign", "campaign_id": campaign, "include_html": False})
+        with zipfile.ZipFile(path) as zipped:
+            rows = {row["id"]: row for row in self.jsonl(zipped, "discoveries")}
+            self.assertEqual(set(rows), {first, unseeded})
+            self.assertNotIn(unrelated, rows)
+            self.assertEqual(rows[first]["data"]["provider_evidence"], facts)
+            self.assertEqual(rows[first]["source"], "dataforseo_business_listings")
+            self.assertEqual(rows[first]["query"], "exact finite query")
+            self.assertEqual(rows[first]["observed_at"], self.store.one(
+                "SELECT observed_at FROM discoveries WHERE id=?", (first,))["observed_at"])
+
+    def test_site_discoveries_keep_exact_edges_ancestors_and_url_origins_without_shared_batch_noise(self):
+        source = self.store.one("SELECT * FROM tasks WHERE batch_id=? AND kind='agency'", (self.batch,))
+        ancestor = self.store.add_discovery(self.batch, "dataforseo", "agency search",
+                                            {"url": "https://source-alias.example/official/"})
+        with self.store.transaction():
+            self.store.enqueue(self.batch, source["agency_id"], source["url"], "agency", discovery_id=ancestor)
+        direct = self.store.add_discovery(self.batch, "dataforseo_business_listings", "category search",
+                                          {"url": "https://client.example/contact/"})
+        shared_noise = self.store.add_discovery(self.batch, "dataforseo_business_listings", "category search",
+                                                {"url": "https://unrelated-in-same-batch.example/"})
+        other_batch, _ = additional_parent(self.store, "https://another-client.example/")
+        another_origin = self.store.add_discovery(other_batch, "dataforseo_domains_by_technology", "technology search",
+                                                  {"url": "https://client.example/"})
+        unrelated = self.store.add_discovery(other_batch, "dataforseo_domains_by_technology", "technology search",
+                                             {"url": "https://unrelated-in-other-batch.example/"})
+        _, path = self.build({"scope": "site", "site_id": self.site, "include_html": False})
+        with zipfile.ZipFile(path) as zipped:
+            rows = self.jsonl(zipped, "discoveries")
+            self.assertEqual({row["id"] for row in rows}, {ancestor, direct, another_origin})
+            self.assertNotIn(shared_noise, {row["id"] for row in rows})
+            self.assertNotIn(unrelated, {row["id"] for row in rows})
+            self.assertTrue({row["batch_id"] for row in rows}.issubset(
+                {row["id"] for row in self.jsonl(zipped, "batches")}))
+            contents = b"\n".join(zipped.read(name) for name in zipped.namelist())
+            self.assertNotIn(b"PRIVATE_API_SECRET", contents)
+            self.assertTrue(all("result" not in call for call in self.jsonl(zipped, "api_calls")))
+
+    def test_site_with_no_visit_keeps_its_discovery_without_exporting_batch_peers(self):
+        with self.store.transaction():
+            site = self.store.site("https://discovered-only.example/")
+        selected = self.store.add_discovery(self.batch, "dataforseo_domains_by_technology", "technology search",
+                                            {"url": "https://discovered-only.example/"})
+        self.store.add_discovery(self.batch, "dataforseo_domains_by_technology", "technology search",
+                                 {"url": "https://other-discovered-only.example/"})
+        _, path = self.build({"scope": "site", "site_id": site, "include_html": False})
+        with zipfile.ZipFile(path) as zipped:
+            self.assertEqual({row["id"] for row in self.jsonl(zipped, "discoveries")}, {selected})
+            self.assertEqual({row["id"] for row in self.jsonl(zipped, "batches")}, {self.batch})
+            self.assertEqual(self.jsonl(zipped, "tasks"), [])
+            self.assertEqual(self.jsonl(zipped, "observations"), [])
+
     def test_size_cap_leaves_no_published_archive_or_partial_file(self):
         with self.assertRaises(ValueError):
             self.build(max_bytes=10)

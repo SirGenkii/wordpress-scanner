@@ -121,9 +121,11 @@ def _selection(store, payload):
         return None
     sites, tasks, observations, relations, organizations = set(), set(), set(), set(), set()
     batches = _campaign_batches(store, payload["campaign_id"]) if scope == "campaign" else set()
+    campaign_batches = set(batches)
     if scope == "site":
         sites.add(payload["site_id"])
     identities = {row["identity_key"]: row["id"] for row in store.db.execute("SELECT id,identity_key FROM sites")}
+    discovery_sites = {identity for identity, ident in identities.items() if ident in sites}
     task_rows = {row["id"]: dict(row) for row in store.db.execute("SELECT id,batch_id,agency_id,url FROM tasks")}
     for task in task_rows.values():
         try:
@@ -151,6 +153,28 @@ def _selection(store, payload):
         tasks.update(parent for child, parent in parents if child in tasks)
         if len(tasks) == before:
             break
+    # A shared batch can contain discoveries for many unrelated sites. Select
+    # exact source edges and, for a site export, that site's URL provenances;
+    # a campaign also retains its unseeded discovery results.
+    discoveries = {row["discovery_id"] for row in store.db.execute(
+        "SELECT task_id,discovery_id FROM task_edges WHERE discovery_id IS NOT NULL")
+        if row["task_id"] in tasks}
+    if scope == "site":
+        for ident in tasks:
+            try:
+                discovery_sites.add(site_key(task_rows[ident]["url"]))
+            except ValueError:
+                pass
+    for row in store.db.execute("SELECT id,batch_id,url FROM discoveries"):
+        selected = row["id"] in discoveries or row["batch_id"] in campaign_batches
+        if not selected and scope == "site":
+            try:
+                selected = site_key(row["url"]) in discovery_sites
+            except ValueError:
+                pass
+        if selected:
+            discoveries.add(row["id"])
+            batches.add(row["batch_id"])
     for row in store.db.execute("SELECT id,task_id FROM observations"):
         if row["task_id"] in tasks:
             observations.add(row["id"])
@@ -166,13 +190,13 @@ def _selection(store, payload):
     browsers = {row["id"] for row in store.db.execute("SELECT id,task_id FROM browser_observations") if row["task_id"] in tasks}
     return {"sites": sites, "tasks": tasks, "observations": observations, "relations": relations,
             "organizations": organizations, "batches": batches, "claims": claims, "targets": targets,
-            "browsers": browsers}
+            "browsers": browsers, "discoveries": discoveries}
 
 
 def _included(table, row, selected):
     if selected is None:
         return True
-    if table in {"sites", "organizations", "tasks", "observations", "relations", "claims", "batches"}:
+    if table in {"sites", "organizations", "tasks", "observations", "relations", "claims", "batches", "discoveries"}:
         return row["id"] in selected[table]
     if table in _ANALYSES | {"front_assets", "aliases"}:
         return row["observation_id"] in selected["observations"]

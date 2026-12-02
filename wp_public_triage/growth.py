@@ -563,6 +563,8 @@ def run_growth(store, batch_id, collector=collect_page, progress=print, stop_aft
     _validate_growth(store, batch_id)
     if stop_after is not None and (type(stop_after) is not int or stop_after < 1):
         raise ValueError("stop_after doit être un entier positif")
+    from .collection_schedule import checkpoint_limit
+    stop_after = checkpoint_limit(stop_after)
     store.recover(batch_id)
     quota_stopped = _stop_at_client_quota(store, batch_id)
     if not quota_stopped:

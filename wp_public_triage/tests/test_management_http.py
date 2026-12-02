@@ -59,13 +59,55 @@ class ManagementHTTPTests(unittest.TestCase):
         return result
 
     def test_all_corpus_settings_and_download_routes_require_authentication(self):
-        for path in ("/", "/corpus", "/monitor", "/workspace.css", "/workspace.js", "/api/manage/bootstrap", "/api/manage/settings",
-                     "/api/manage/jobs", "/api/manage/exports/download?id=" + "a" * 32):
+        for path in ("/", "/corpus", "/monitor", "/prospects", "/prospects.css", "/prospects.js", "/workspace.css", "/workspace.js", "/api/manage/bootstrap", "/api/manage/settings",
+                     "/api/manage/jobs", "/api/manage/inventory-history", "/api/manage/prospects", "/api/manage/exports/download?id=" + "a" * 32):
             status, headers, body = self.request(path, auth=False)
             self.assertEqual(status, 401, path)
             self.assertIn("Basic", headers["WWW-Authenticate"])
             self.assertNotIn(self.server.csrf_token.encode(), body)
         self.assertEqual(self.request("/healthz", auth=False)[0], 200)
+
+    def test_inventory_history_is_bounded_authenticated_and_read_only(self):
+        with Store(self.db) as store:
+            with store.transaction():
+                store.db.execute("INSERT INTO metadata(key,value) VALUES ('managed_inventory',?)", (json.dumps({
+                    "generated_at": "2026-11-30T10:00:00+00:00",
+                    "summary": {"eligible_wordpress_sites": 42, "checked_wordpress_sites": 10,
+                                "unexpected_source": "MUST_NOT_LEAK", "count": 5}}),))
+        for path in ("/api/manage/inventory-history?limit=-1", "/api/manage/inventory-history?limit=0",
+                     "/api/manage/inventory-history?limit=9999", "/api/manage/inventory-history?limit=1&limit=2",
+                     "/api/manage/inventory-history?unknown=1"):
+            self.assertEqual(self.request(path)[0], 400, path)
+        with patch.object(Store, "purge_raw", side_effect=AssertionError("History must be read only")):
+            status, _, raw = self.request("/api/manage/inventory-history?limit=5")
+        self.assertEqual(status, 200)
+        packet = json.loads(raw)
+        self.assertTrue(packet["available"])
+        self.assertEqual(packet["points"][-1]["summary"]["eligible_wordpress_sites"], 42)
+        self.assertIsNone(packet["points"][-1]["summary"]["checked_wordpress_sites_total"])
+        self.assertNotIn(b"MUST_NOT_LEAK", raw)
+        with Store(self.db, readonly=True) as store:
+            self.assertEqual(store.api_totals()["calls"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM http_calls")["n"], 0)
+
+    def test_prospects_route_is_bounded_read_only_and_serves_distinct_view(self):
+        self.assertEqual(self.request("/prospects")[0], 200)
+        for path in ("/api/manage/prospects?limit=-1", "/api/manage/prospects?limit=101",
+                     "/api/manage/prospects?offset=-1", "/api/manage/prospects?limit=25&limit=50",
+                     "/api/manage/prospects?channel=errors", "/api/manage/prospects?order=severity",
+                     "/api/manage/prospects?incident=yes"):
+            self.assertEqual(self.request(path)[0], 400, path)
+        with patch.object(Store, "purge_raw", side_effect=AssertionError("GET must not mutate")), \
+                patch("wp_public_triage.server.snapshot", side_effect=AssertionError("Prospects must not load corpus")):
+            status, _, raw = self.request("/api/manage/prospects?limit=25")
+        self.assertEqual(status, 200)
+        packet = json.loads(raw)
+        self.assertEqual(packet["total"], 0)
+        self.assertEqual(packet["prospects"], [])
+        self.assertIsNone(packet["next_offset"])
+        with Store(self.db, readonly=True) as store:
+            self.assertEqual(store.api_totals()["calls"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM http_calls")["n"], 0)
 
     def test_bootstrap_and_all_reads_are_readonly_and_never_return_provider_values(self):
         with patch.object(Store, "purge_raw", side_effect=AssertionError("GET must not mutate")):
@@ -118,6 +160,27 @@ class ManagementHTTPTests(unittest.TestCase):
         self.assertEqual(value["timezone"], "UTC")
         self.assertEqual(value["api_totals"]["calls"], 0)
         self.assertEqual(self.request("/api/manage/settings/limits", {"paused": "false"})[0], 400)
+
+    def test_public_http_concurrency_is_authenticated_csrf_guarded_and_changes_no_work(self):
+        path = "/api/manage/settings/limits"
+        payload = {"public_http_concurrency": 2}
+        self.assertEqual(self.request(path, payload, auth=False)[0], 401)
+        self.assertEqual(self.request(path, payload, csrf=False)[0], 403)
+        with patch.object(self.server, "start_refresh", side_effect=AssertionError("Settings must not start collection")):
+            status, _, raw = self.request(path, payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["limits"]["public_http_concurrency"], 2)
+        for value in (True, 0, 5, "2", None):
+            with self.subTest(value=value):
+                self.assertEqual(self.request(path, {"public_http_concurrency": value})[0], 400)
+        status, _, raw = self.request("/api/manage/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["limits"]["public_http_concurrency"], 2)
+        with Store(self.db, readonly=True) as store:
+            self.assertEqual(store.api_totals()["calls"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM http_calls")["n"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM observations")["n"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM metadata WHERE key LIKE 'management_job:%'")["n"], 0)
 
     def test_completed_archive_streams_as_attachment_and_invalid_paths_are_rejected(self):
         status, _, raw = self.request("/api/manage/exports", {"scope": "all", "include_html": False})

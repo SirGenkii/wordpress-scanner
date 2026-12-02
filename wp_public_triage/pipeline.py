@@ -79,7 +79,7 @@ class RequestReservation:
 
     def __call__(self, url):
         # Le collecteur s'exécute dans un autre processus : aucune connexion héritée.
-        with Store(self.db_path) as store:
+        with Store(self.db_path, maintenance=False) as store:
             store.reserve_get(self.batch_id, self.task_id, url)
 
 
@@ -292,6 +292,13 @@ def _validate_search_config(batch):
     # Check the real connector's local tariff/keyword guard before even the
     # account GET or a ledger reservation. Configuration errors are not an API
     # outage, and must not strand a conservative paid-call reservation.
+    if batch["config"].get("search_provider") == "firecrawl":
+        raise ValueError("Ce lot utilise Firecrawl Search dans la file de gestion")
+    if batch["config"].get("database_discovery_kind") or batch["config"].get("database_source"):
+        raise ValueError("Cette source utilise son API dédiée, sans soumission SERP")
+    if batch["config"].get("discovery_profile_kind") or batch["config"].get("search_profile"):
+        from .discovery_profiles import validate_discovery_profile_configuration
+        validate_discovery_profile_configuration(batch["config"])
     try:
         for query in batch["config"]["queries"]:
             city = batch["config"].get("search_city_by_query", {}).get(query, batch["city"])
@@ -489,10 +496,10 @@ def _standard_reads(store, batch_id, task_id):
                       (batch_id, task_id, task_id + "#%"))
 
 
-def _store_search_items(store, batch_id, query, call_id, result):
+def _store_search_items(store, batch_id, query, call_id, result, *, observed_at=None):
     with store.transaction():
         for item in result["items"]:
-            store.add_discovery(batch_id, "dataforseo", query, item, call_id)
+            store.add_discovery(batch_id, "dataforseo", query, item, call_id, observed_at=observed_at)
 
 
 def import_sources(store, batch_id, path):
@@ -680,9 +687,11 @@ def run_batch(store, batch_id, client=None, collector=collect_page, progress=pri
     Tous les lots partagent le registre financier ; les appels API en erreur ne
     sont jamais retentés automatiquement.
     """
+    from .collection_schedule import checkpoint_limit, scheduled_collection
     if store.batch(batch_id)["source"] == "business":
         raise ValueError("Un lot d'entreprises utilise le parcours run_business")
     store.recover(batch_id)
+    stop_after = checkpoint_limit(stop_after)
     batch = store.batch(batch_id)
     config = batch["config"]
     started = time.monotonic()
@@ -697,8 +706,33 @@ def run_batch(store, batch_id, client=None, collector=collect_page, progress=pri
             if client is None:
                 raise ProviderError("Identifiants API requis pour ce lot.")
             discover_agencies(store, batch_id, client, deadline, progress)
+        elif batch["source"] == "firecrawl":
+            from .firecrawl import load_discoveries
+            load_discoveries(store, batch)
         seed_agencies(store, batch_id)
-        while True:
+        from .parallel_collection import public_concurrency, run_pending_pages
+        parallel = public_concurrency(store) if collector is collect_page else 1
+        use_pool = collector is collect_page and (parallel > 1 or scheduled_collection())
+        if use_pool:
+            def skip_static(task):
+                if task["kind"] not in _SOURCE_LINK_KINDS or not _static_source_resource(task["url"]):
+                    return False
+                with store.transaction():
+                    return _skip_static_source(store, task)
+
+            def complete_page(task, page):
+                record_page(store, task, page)
+                with store.transaction():
+                    store.db.execute("UPDATE batches SET elapsed_seconds=?,active_started_at=? WHERE id=?",
+                                     (batch["elapsed_seconds"] + time.monotonic() - started, time.time(), batch_id))
+
+            processed = run_pending_pages(store, batch, deadline=deadline, progress=progress,
+                                          cached_page=lambda task: _cached_page(store, task, config),
+                                          completed=complete_page, concurrency=parallel,
+                                          stop_after=stop_after, should_skip=skip_static)
+            if stop_after is not None and processed >= stop_after:
+                state = "paused"
+        while not use_pool:
             _remaining(deadline)
             task = store.one("SELECT * FROM tasks WHERE batch_id=? AND state='pending' ORDER BY priority,id LIMIT 1", (batch_id,))
             if not task:

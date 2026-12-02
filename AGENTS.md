@@ -148,3 +148,26 @@ décrit l'image, le stockage persistant, la migration et la restauration.
   htpasswd vérifiés avant exposition des données. L'application refuse une écoute
   publique sans ces paramètres et la clé maître. Ne pas annoncer un déploiement
   VPS réalisé si seuls l'image et les tests locaux sont prêts.
+
+## Parallélisme public borné
+
+Demande suivante du 30 novembre : rendre la vitesse des visites configurable.
+`public_http_concurrency` vaut de 1 à 4, défaut historique 1 ; le premier essai
+local est réglé à 2. Conserver un seul orchestrateur/worker de gestion par base.
+Les téléchargements de sites distincts peuvent se chevaucher dans ce worker ;
+les tâches, analyses et preuves restent écrites par leur propriétaire unique.
+Les petites réservations HTTP des enfants ouvrent leurs propres connexions.
+
+- Ne pas multiplier les budgets par le nombre de visites en vol. Les crédits
+  d'admission sont temporaires, les tentatives réellement réservées sont
+  cumulatives et ne sont pas remboursées à l'arrêt.
+- Garder une lecture cohérente du registre pour l'admission, une visite par
+  `host_key`, les refus conservés, les délais, les exclusions humaines et les
+  destinations publiques/TLS/robots. Fermer et joindre les enfants à la sortie.
+- Les appels API fournisseur, rendus navigateur et étapes de campagne ne sont
+  pas parallélisés implicitement par ce réglage.
+- Demande explicite suivante du 30 novembre : relever le plafond à 20 pages par
+  site. Le défaut du premier tri reste 5 ; respecter la valeur explicitement
+  choisie pour les nouveaux contrôles, sans modifier les anciennes bornes ni
+  augmenter les budgets GET, durées ou profondeurs. Un plafond de 20 n'impose pas
+  automatiquement 20 pages à tous les suivis de découverte.

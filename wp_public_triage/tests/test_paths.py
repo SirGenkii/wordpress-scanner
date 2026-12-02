@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from wp_public_triage.corpus import corpus_snapshot
-from wp_public_triage.paths import _prioritize_observed_errors, _root_scope_alias, create_path_check, export_path_report, path_report, published_links, run_path_check
+from wp_public_triage.paths import _filter_excluded_path_sites, _prioritize_observed_errors, _root_scope_alias, create_path_check, export_path_report, path_report, published_links, run_path_check
 from wp_public_triage.pipeline import record_page
 from wp_public_triage.storage import Store, dumps, now
 from wp_public_triage.tests.test_pipeline import FakeCollector, html_page
@@ -290,12 +290,83 @@ class PathCheckTests(unittest.TestCase):
         self.assertNotIn('"text":', (self.root / 'export/paths.json').read_text())
 
     def test_invalid_limits_and_unknown_site_are_rejected_before_collection(self):
-        for value in (0, 6, True):
+        for value in (0, 21, True, False, 20.0, '20', None):
             with self.assertRaises(ValueError):
                 create_path_check(self.store, 'all', [self.site_id], pages_per_site=value)
         with self.assertRaises(ValueError):
             create_path_check(self.store, 'all', [9999])
         self.assertEqual(self.store.one("SELECT COUNT(*) n FROM batches WHERE source='path_check'")['n'], 0)
+
+    def test_explicit_twenty_pages_keeps_default_five_and_existing_quotas_and_proofs(self):
+        ordinary = create_path_check(self.store, 'all', [self.site_id])
+        ordinary_before = self.store.batch(ordinary)
+        self.assertEqual(ordinary_before['config']['pages_per_site'], 5)
+        deep = create_path_check(self.store, 'all', [self.site_id], pages_per_site=20)
+        links = ''.join(f'<a href="/service-{i}/">Service {i}</a>' for i in range(25))
+        pages = {URL: html_page(URL, BODY + links, fetched_at=now())}
+        pages.update({URL + f'service-{i}/': html_page(URL + f'service-{i}/', BODY, fetched_at=now()) for i in range(25)})
+        collector = FakeCollector(pages)
+        claims = self.store.rows('SELECT * FROM claims')
+        report = self.run_check(deep, collector)
+        self.assertEqual(report['state'], 'complete')
+        self.assertEqual(report['summary']['observed_pages'], 20)
+        self.assertEqual(len(collector.calls), 20)
+        self.assertEqual(report['limits']['pages_per_site'], 20)
+        self.assertEqual({key: report['limits'][key] for key in ('max_gets', 'max_seconds', 'max_depth')},
+                         {'max_gets': 200, 'max_seconds': 600, 'max_depth': 2})
+        self.assertIn('Au plus 20 pages', report['limitations'][0])
+        for page in report['pages']:
+            if page['url'] != URL:
+                proof = page['edges'][0]['evidence']
+                self.assertEqual(proof['source_url'], URL)
+                self.assertIsNotNone(proof['source_observation_id'])
+                self.assertTrue(proof['source_observed_at'])
+                self.assertEqual(proof['source_sha256'], 'fixture')
+        self.assertEqual(self.store.rows('SELECT * FROM claims'), claims)
+        self.assertEqual(self.store.batch(ordinary), ordinary_before)
+        self.assertIn('Au plus 5 pages', path_report(self.store, ordinary)['limitations'][0])
+
+    def test_recovery_analysis_cannot_fetch_new_links_for_an_explicitly_excluded_site(self):
+        batch = create_path_check(self.store, 'all', [self.site_id])
+        root = self.store.one('SELECT * FROM tasks WHERE batch_id=?', (batch,))
+        observation_id = record_page(self.store, root, html_page(URL, BODY + '<a href="/contact/">Contact</a>', fetched_at=now()))
+        self.assertIsNone(self.store.one('SELECT id FROM path_analyses WHERE observation_id=?', (observation_id,)))
+        relation = self.store.one('SELECT id FROM relations WHERE site_id=?', (self.site_id,))
+        self.store.review(relation['id'], 'rejected', 'Décision humaine conservée')
+        reviews = self.store.rows('SELECT * FROM reviews')
+        observations = self.store.rows('SELECT * FROM observations')
+        config = self.store.batch(batch)['config']
+        config['excluded_path_site_ids'] = [self.site_id]
+        with self.store.transaction():
+            self.store.db.execute('UPDATE batches SET config_json=? WHERE id=?', (dumps(config), batch))
+        collector = FakeCollector({})
+        report = self.run_check(batch, collector)
+        self.assertEqual(report['state'], 'complete')
+        self.assertEqual(collector.calls, [])
+        contact = self.store.one('SELECT state,attempts,error FROM tasks WHERE batch_id=? AND url=?', (batch, URL + 'contact/'))
+        self.assertEqual(contact, {'state': 'skipped', 'attempts': 0, 'error': 'site_excluded_before_path_check'})
+        self.assertIsNotNone(self.store.one('SELECT id FROM path_analyses WHERE observation_id=?', (observation_id,)))
+        self.assertEqual(self.store.rows('SELECT * FROM observations'), observations)
+        self.assertEqual(self.store.rows('SELECT * FROM reviews'), reviews)
+        self.assertEqual(report['summary']['http_gets'], 0)
+
+    def test_exclusion_filter_preserves_shared_allowed_task_and_legacy_tasks(self):
+        _, allowed_site = additional_parent(self.store, 'https://allowed.example/')
+        batch = create_path_check(self.store, 'all', [self.site_id, allowed_site])
+        configured = self.store.batch(batch)
+        roots_before = self.store.rows('SELECT id,state FROM tasks WHERE batch_id=? ORDER BY id', (batch,))
+        self.assertEqual(_filter_excluded_path_sites(self.store, configured), 0)
+        self.assertEqual(self.store.rows('SELECT id,state FROM tasks WHERE batch_id=? ORDER BY id', (batch,)), roots_before)
+        root = self.store.one('SELECT * FROM tasks WHERE batch_id=? AND url=?', (batch, URL))
+        with self.store.transaction():
+            self.store.enqueue(batch, root['agency_id'], root['url'], 'site_page',
+                               evidence={'site_id': allowed_site, 'kind': 'shared_selected_site'})
+            config = configured['config']; config['excluded_path_site_ids'] = [self.site_id]
+            self.store.db.execute('UPDATE batches SET config_json=? WHERE id=?', (dumps(config), batch))
+        self.assertEqual(_filter_excluded_path_sites(self.store, configured), 0)
+        self.assertEqual(self.store.one('SELECT state FROM tasks WHERE id=?', (root['id'],))['state'], 'pending')
+        from wp_public_triage.paths import _selection
+        self.assertEqual(_selection(self.store, configured, root)['site_id'], allowed_site)
 
     def test_known_home_is_preferred_to_later_broken_service_without_inventing_a_url(self):
         agency = self.store.one('SELECT id FROM organizations')['id']
@@ -400,7 +471,16 @@ class PathCheckTests(unittest.TestCase):
         collector = FakeCollector({
             URL: html_page(URL, BODY + '<a href="/contact/">Contact</a><a href="/services/">Services</a><a href="/realisations/">Réalisations</a>', fetched_at=now()),
             URL + 'realisations/': html_page(URL + 'realisations/', BODY, fetched_at=now())})
-        report = self.run_check(batch, collector)
+        def prioritize(store, links):
+            self.assertFalse(store.db.in_transaction)
+            # The GET reservation from another connection can still acquire
+            # the writer while the parent examines the observation history.
+            with Store(store.path, maintenance=False) as downloader, downloader.transaction():
+                self.assertTrue(downloader.db.in_transaction)
+            return _prioritize_observed_errors(store, links)
+
+        with patch('wp_public_triage.paths._prioritize_observed_errors', side_effect=prioritize):
+            report = self.run_check(batch, collector)
         self.assertEqual(collector.calls, [URL, URL + 'realisations/'])
         self.assertEqual(report['summary']['alert_sites'], 0)
         proof = report['pages'][1]['edges'][0]['evidence']

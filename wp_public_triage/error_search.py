@@ -188,8 +188,10 @@ def error_search_report(store, batch_id):
 
 def run_error_search(store, batch_id, *, client=None, collector=collect_page, progress=print, stop_after=None):
     """One fixed Standard query and bounded received-page verification, resumable."""
+    from .collection_schedule import checkpoint_limit, scheduled_collection
     if stop_after is not None and (type(stop_after) is not int or stop_after < 1):
         raise ValueError("stop_after doit être un entier positif")
+    stop_after = checkpoint_limit(stop_after)
     _batch(store, batch_id)
     store.recover(batch_id)
     batch = _batch(store, batch_id)
@@ -216,7 +218,26 @@ def run_error_search(store, batch_id, *, client=None, collector=collect_page, pr
         # Recover its page-selection/promotion checkpoint without fetching again.
         for row in store.rows("SELECT t.*,o.id observation_id,o.page_json,o.observed_at,o.raw_expires_at FROM tasks t JOIN observations o ON o.task_id=t.id WHERE t.batch_id=? AND t.kind='error_candidate' AND NOT EXISTS(SELECT 1 FROM task_edges e WHERE e.task_id=t.id AND json_extract(e.evidence_json,'$.kind')='received_error_page_selection') ORDER BY t.id", (batch_id,)):
             _record_candidate(store, row, _page_for_analysis(row))
-        while True:
+
+        def complete_page(task, page):
+            if task["kind"] == "error_candidate":
+                _record_candidate(store, task, page)
+            else:
+                _record_business_page(store, task, page)
+            with store.transaction():
+                store.db.execute("UPDATE batches SET elapsed_seconds=?,active_started_at=? WHERE id=?",
+                                 (batch["elapsed_seconds"] + time.monotonic() - started, time.time(), batch_id))
+
+        from .parallel_collection import public_concurrency, run_pending_pages
+        parallel = public_concurrency(store) if collector is collect_page else 1
+        use_pool = collector is collect_page and (parallel > 1 or scheduled_collection())
+        if use_pool:
+            processed = run_pending_pages(store, batch, deadline=deadline, progress=progress,
+                                          cached_page=lambda task: _recent_refusal(store, task["url"]) or _cached_page(store, task, config),
+                                          completed=complete_page, concurrency=parallel, stop_after=stop_after)
+            if stop_after is not None and processed >= stop_after:
+                state = "paused" if store.one("SELECT id FROM tasks WHERE batch_id=? AND state='pending' LIMIT 1", (batch_id,)) else "complete"
+        while not use_pool:
             task = store.one("SELECT * FROM tasks WHERE batch_id=? AND state='pending' ORDER BY priority,id LIMIT 1", (batch_id,))
             if task is None:
                 break
@@ -237,13 +258,8 @@ def run_error_search(store, batch_id, *, client=None, collector=collect_page, pr
                 page = collector(task["url"], seconds=min(config["task_seconds"], remaining),
                                  max_requests=min(18, config["max_gets"] - count),
                                  before_request=RequestReservation(str(store.path.resolve()), batch_id, task["id"]))
-            if task["kind"] == "error_candidate":
-                _record_candidate(store, task, page)
-            else:
-                _record_business_page(store, task, page)
+            complete_page(task, page)
             processed += 1
-            with store.transaction():
-                store.db.execute("UPDATE batches SET elapsed_seconds=?,active_started_at=? WHERE id=?", (batch["elapsed_seconds"] + time.monotonic() - started, time.time(), batch_id))
             if stop_after is not None and processed >= stop_after:
                 state = "paused" if store.one("SELECT id FROM tasks WHERE batch_id=? AND state='pending' LIMIT 1", (batch_id,)) else "complete"
                 break

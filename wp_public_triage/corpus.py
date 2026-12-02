@@ -6,6 +6,7 @@ datées et les décisions de chaque relation/contexte restent indépendantes.
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 
 from .business import business_report
 from .business_review import business_site_anchors
@@ -60,15 +61,40 @@ def _claim_provenance(relation, claim):
             "automatic_assessment": claim["automatic_assessment"]}
 
 
-def _context(store):
+def _compact_observations(store):
+    """Read list-view technical facts without parsing every retained page body.
+
+    The exact observation hash is needed only for an unanalysed copy and its
+    explicitly linked source; _summary_observations resolves those on demand.
+    Analysis histories remain available in the full snapshot and site detail.
+    """
+    from .technology import ANALYZER_VERSION
+    from .storage import site_key
+    observations = []
+    for row in store.rows("""SELECT t.id AS task_id,t.agency_id,t.url,t.state AS task_state,
+                              t.batch_id AS source_batch_id,o.id AS observation_id,o.observed_at,
+                              a.id AS analysis_id,a.analyzed_at,a.result_json
+                       FROM tasks t JOIN batches b ON b.id=t.batch_id
+                       LEFT JOIN observations o ON o.task_id=t.id
+                       LEFT JOIN technical_analyses a ON a.observation_id=o.id AND a.analyzer_version=?
+                       WHERE t.kind='client' ORDER BY b.rowid DESC,t.id""", (ANALYZER_VERSION,)):
+        result = row.pop("result_json")
+        row.update(site=site_key(row["url"]), result=json.loads(result) if result is not None else None,
+                   history=[], observation_sha256=None)
+        observations.append(row)
+    return observations
+
+
+def _context(store, *, compact=False):
     batches, refreshes, observations = [], [], []
     business_contexts = {}
     for row in store.rows("SELECT * FROM batches ORDER BY rowid DESC"):
         row["config"] = json.loads(row.pop("config_json"))
         row["activity"] = row["config"].get("activity")
         batch_id = row["id"]
-        observations.extend({**item, "source_batch_id": batch_id}
-                            for item in qualification_report(store, batch_id)["observations"])
+        if not compact:
+            observations.extend({**item, "source_batch_id": batch_id}
+                                for item in qualification_report(store, batch_id)["observations"])
         if row["source"] in {"refresh", "front_check", "browser", "path_check"}:
             refreshes.append({**row, "site_count": len(row["config"].get("refresh_selections", []))})
         else:
@@ -84,10 +110,12 @@ def _context(store):
                       "city": row["city"], "activity": report["activity"],
                       "sources": anchor["sources"]}
             business_contexts.setdefault(anchor["site_id"], []).append(target)
+    if compact:
+        observations = _compact_observations(store)
     return batches, refreshes, observations, business_contexts
 
 
-def _summary_observations(store, observations):
+def _summary_observations(store, observations, *, deferred_hashes=False):
     """Une copie de cache prouvée n'est pas une nouvelle visite non analysée.
 
     Ne pas emprunter une analyse à une ancienne visite : seuls les liens de
@@ -101,14 +129,23 @@ def _summary_observations(store, observations):
 
     def origin_id(observation_id):
         if observation_id not in origins:
-            saved = store.one("""SELECT json_extract(page_json,'$.reused_observation_id') AS origin
-                                 FROM observations WHERE id=?""", (observation_id,))
+            if deferred_hashes:
+                saved = store.one("""SELECT json_extract(page_json,'$.reused_observation_id') AS origin,
+                                      json_extract(page_json,'$.sha256') AS observation_sha256
+                                     FROM observations WHERE id=?""", (observation_id,))
+                if saved and observation_id in by_id:
+                    by_id[observation_id]["observation_sha256"] = saved["observation_sha256"]
+            else:
+                saved = store.one("""SELECT json_extract(page_json,'$.reused_observation_id') AS origin
+                                     FROM observations WHERE id=?""", (observation_id,))
             origins[observation_id] = saved["origin"] if saved else None
         return origins[observation_id]
 
     by_id = {row["observation_id"]: row for row in observations if row["observation_id"] is not None}
     result = []
     for row in observations:
+        if deferred_hashes and row.get("result") is None and row.get("observation_id") is not None:
+            origin_id(row["observation_id"])
         if row.get("result") is not None or not row.get("observation_sha256"):
             result.append(row)
             continue
@@ -120,6 +157,8 @@ def _summary_observations(store, observations):
                 break
             visited.add(source["observation_id"])
             origin = by_id.get(reused_id)
+            if deferred_hashes and origin:
+                origin_id(reused_id)
             if not origin or any(row.get(key) != origin.get(key) for key in ("url", "observed_at", "observation_sha256")) or not row.get("observation_sha256"):
                 break
             source = origin
@@ -158,8 +197,8 @@ def _wordpress_history(sites):
     return enriched
 
 
-def _build(store):
-    batches, refreshes, observations, business_contexts = _context(store)
+def _build(store, *, compact=False):
+    batches, refreshes, observations, business_contexts = _context(store, compact=compact)
     relations = _relations(store)
     direct_sites = []
     for site_id, contexts in business_contexts.items():
@@ -178,16 +217,28 @@ def _build(store):
     projected_relations = [{**relation, "claims": [{**claim, "batch_id": "all"}
                                                    for claim in relation["claims"]]}
                            for relation in relations]
-    sites = site_report(projected_relations, _summary_observations(store, observations), "all", direct_sites)
+    sites = site_report(projected_relations, _summary_observations(store, observations, deferred_hashes=compact), "all", direct_sites)
+    observations_by_site = defaultdict(list)
+    for row in observations:
+        observations_by_site[row["site"]].append(row)
+    relations_by_site = defaultdict(list)
+    for relation in relations:
+        relations_by_site[relation["site_id"]].append(relation)
+    memberships = defaultdict(list)
+    for row in store.rows("""SELECT m.site_id,l.*,m.added_at
+                            FROM site_list_members m JOIN site_lists l ON l.id=m.list_id
+                            ORDER BY l.name COLLATE NOCASE,l.id"""):
+        memberships[row.pop("site_id")].append(row)
+    note_counts = {row["site_id"]: row["n"] for row in store.rows(
+        "SELECT site_id,COUNT(*) n FROM site_notes GROUP BY site_id")}
     for site in sites:
         site_id = site["site_id"]
-        site["technical_observations"] = sorted([row for row in observations if row["site"] == site["site"]], key=_observed_order)
-        real_relations = [relation for relation in relations if relation["site_id"] == site_id]
+        site["technical_observations"] = sorted(observations_by_site.get(site["site"], []), key=_observed_order)
+        real_relations = relations_by_site.get(site_id, [])
         contexts = business_contexts.get(site_id, [])
         eligible = [target for target in contexts if target["eligible"]]
         claims = [(relation, claim) for relation in real_relations for claim in relation["claims"]]
         active_claims = [(relation, claim) for relation, claim in claims if _active(claim)]
-        review = site_review_data(store, site_id)
         relation_reviews = [{"relation_id": relation["id"], "agency_id": relation["agency_id"], **relation["review"]}
                             for relation in real_relations if relation["review"]]
         business_reviews = {target["review"]["id"]: target["review"] for target in contexts if target["review"]}
@@ -219,7 +270,7 @@ def _build(store):
                     discovery_channels=channels, discovery_channel="mixed" if len(channels) > 1 else channels[0],
                     ambiguous_showcase=site["reference_state"] != "candidate",
                     reviews=reviews, human_decision=next(iter(decisions)) if len(decisions) == 1 else "mixed" if decisions else "not_reviewed",
-                    lists=review["lists"], notes_count=len(review["notes"]),
+                    lists=memberships.get(site_id, []), notes_count=note_counts.get(site_id, 0),
                     agencies=[agencies[key] for key in sorted(agencies)], business_contexts=contexts)
     sites = _wordpress_history(sites)
     totals = store.api_totals()
@@ -229,14 +280,14 @@ def _build(store):
     return state, relations
 
 
-def corpus_snapshot(store):
+def corpus_snapshot(store, *, compact=False):
     """Une ligne par site_id actif ou showcase ambigu ; aucun appel ni écriture.
 
     Un rôle d'agence seul et une ancienne sélection d'annuaire ne sont pas des
     prospects. Une décision humaine rejetée demeure visible, sans suppression.
     Les variantes www et les alias observés ne sont jamais fusionnés ici.
     """
-    return _build(store)[0]
+    return _build(store, compact=compact)[0]
 
 
 def corpus_site_detail(store, site_id):

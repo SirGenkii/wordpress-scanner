@@ -325,7 +325,10 @@ class IsolatedBrowserTests(unittest.TestCase):
         started = time.monotonic()
         try:
             with patch.object(os, "killpg", checked_killpg), patch("wp_public_triage.browser_runtime.tempfile.TemporaryDirectory", side_effect=local_temporary):
-                result = render_page(URL, collector=collector, seconds=2)
+                # The global budget includes Chromium startup and reserves half
+                # for capture. Leave three seconds to reach the infinite script;
+                # a shorter collection window can expire before its first GET.
+                result = render_page(URL, collector=collector, seconds=6)
             self.assertTrue(all(process.poll() is None for process in sentinels))
             self.assertTrue(calls)
             self.assertEqual(len(temporary_paths), 1)
@@ -335,7 +338,7 @@ class IsolatedBrowserTests(unittest.TestCase):
                 if process.poll() is None:
                     process.terminate()
                 process.wait(timeout=3)
-        self.assertLess(time.monotonic() - started, 4)
+        self.assertLess(time.monotonic() - started, 8)
         self.assertEqual(result["state"], "partial")
         self.assertFalse(result["coverage"]["complete"])
         self.assertEqual(len(collector.calls), 1)

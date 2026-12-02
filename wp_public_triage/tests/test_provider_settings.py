@@ -11,7 +11,7 @@ from cryptography.fernet import Fernet
 from wp_public_triage.dataforseo import ProviderError
 from wp_public_triage.pipeline import configuration
 from wp_public_triage.provider_settings import (
-    OperatorLimitDeferred, VaultError, get_limits, limit_status, provider_credentials, provider_status, save_provider, set_limits,
+    OperatorLimitDeferred, VaultError, firecrawl_credentials, get_limits, limit_status, provider_credentials, provider_status, save_provider, set_limits,
 )
 from wp_public_triage.storage import BudgetExceeded, Store
 
@@ -66,13 +66,17 @@ class ProviderSettingsTests(unittest.TestCase):
                 with self.assertRaises(ProviderError):
                     provider_credentials(self.path)
 
-    def test_other_provider_is_explicitly_vault_only_and_rotation_replaces_the_secret(self):
+    def test_firecrawl_vault_rotation_replaces_the_secret_without_exposing_it(self):
         save_provider(self.path, {"provider": "firecrawl", "api_key": "first-key"})
         state = save_provider(self.path, {"provider": "firecrawl", "api_key": "second-key"})
         entry = next(x for x in state["configured"] if x["id"] == "firecrawl")
         self.assertTrue(entry["configured"])
-        self.assertFalse(entry["connector_supported"])
+        self.assertTrue(entry["credentials_available"])
+        self.assertEqual(firecrawl_credentials(self.path), "second-key")
         self.assertNotIn("second-key", json.dumps(state))
+        save_provider(self.path, {"provider": "firecrawl", "action": "disable"})
+        with self.assertRaises(ProviderError):
+            firecrawl_credentials(self.path)
 
     def test_unrecognized_provider_fields_and_secret_controls_are_rejected_safely(self):
         for data in ({"provider": "https://evil.example/", "api_key": "secret"},
@@ -153,10 +157,66 @@ class ProviderSettingsTests(unittest.TestCase):
 
     def test_invalid_limit_payload_never_changes_the_previous_policy(self):
         before = get_limits(self.store)
-        for data in ({"daily_api_calls": True}, {"daily_api_usd": "NaN"}, {"max_pages_per_site": 6}, {"paused": "false"}, {"api_totals": 0}):
+        for data in ({"daily_api_calls": True}, {"daily_api_usd": "NaN"}, {"max_pages_per_site": 21}, {"paused": "false"}, {"api_totals": 0}):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 set_limits(self.store, data)
         self.assertEqual(get_limits(self.store), before)
+
+    def test_public_http_concurrency_defaults_for_old_settings_and_persists_with_audit(self):
+        self.assertEqual(get_limits(self.store)["public_http_concurrency"], 1)
+        with self.store.transaction():
+            self.store.db.execute("INSERT INTO metadata(key,value) VALUES ('operator_limits',?)",
+                                  (json.dumps({"daily_api_calls": 12, "paused": False}),))
+        self.assertEqual(get_limits(self.store)["public_http_concurrency"], 1)
+        limits = set_limits(self.store, {"public_http_concurrency": 2})
+        self.assertEqual(limits["public_http_concurrency"], 2)
+        self.assertEqual(limits["daily_api_calls"], 12)
+        with Store(self.path, readonly=True) as reopened:
+            self.assertEqual(get_limits(reopened), limits)
+        audit = json.loads(self.store.one("SELECT value FROM metadata WHERE key LIKE 'operator_limits_audit:%'")["value"])
+        self.assertEqual(audit["limits"]["public_http_concurrency"], 2)
+        self.assertEqual(audit["actor"], "owner_web_ui")
+
+    def test_public_http_concurrency_requires_an_integer_from_one_to_four(self):
+        retained = set_limits(self.store, {"public_http_concurrency": 2})
+        audit_count = self.store.one("SELECT COUNT(*) n FROM metadata WHERE key LIKE 'operator_limits_audit:%'")["n"]
+        for value in (True, False, 0, -1, 5, "2", 2.0, None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                set_limits(self.store, {"public_http_concurrency": value})
+            self.assertEqual(get_limits(self.store), retained)
+        self.assertEqual(self.store.one("SELECT COUNT(*) n FROM metadata WHERE key LIKE 'operator_limits_audit:%'")["n"], audit_count)
+        self.assertEqual(set_limits(self.store, {"public_http_concurrency": 4})["public_http_concurrency"], 4)
+
+    def test_page_ceiling_twenty_preserves_other_limits_and_existing_batches(self):
+        before = get_limits(self.store)
+        batch = self.store.batch(self.batch)
+        totals = self.store.api_totals()
+        changed = set_limits(self.store, {"max_pages_per_site": 20})
+        self.assertEqual(changed["max_pages_per_site"], 20)
+        self.assertEqual({k: v for k, v in changed.items() if k != "max_pages_per_site"},
+                         {k: v for k, v in before.items() if k != "max_pages_per_site"})
+        self.assertEqual(self.store.batch(self.batch), batch)
+        self.assertEqual(self.store.api_totals(), totals)
+        audit_count = self.store.one("SELECT COUNT(*) n FROM metadata WHERE key LIKE 'operator_limits_audit:%'")["n"]
+        for value in (0, 21, True, "20", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                set_limits(self.store, {"max_pages_per_site": value})
+        self.assertEqual(self.store.one("SELECT COUNT(*) n FROM metadata WHERE key LIKE 'operator_limits_audit:%'")["n"], audit_count)
+
+    def test_public_http_concurrency_changes_no_call_registry_or_existing_batch_budget(self):
+        agency = self.store.agency("https://agency.example/", "Fixture")
+        task = self.store.enqueue(self.batch, agency, "https://agency.example/", "agency")
+        self.store.db.commit()
+        self.store.reserve_get(self.batch, task, "https://agency.example/")
+        self.store.reserve_api(self.batch, "fixture", "existing", ".0006")
+        before = {table: self.store.rows("SELECT * FROM " + table) for table in ("api_calls", "http_calls", "batches", "tasks")}
+        limits = set_limits(self.store, {"daily_api_usd": ".01", "daily_api_calls": 100, "public_http_concurrency": 2})
+        set_limits(self.store, {"public_http_concurrency": 4})
+        for table, rows in before.items():
+            self.assertEqual(self.store.rows("SELECT * FROM " + table), rows)
+        current = get_limits(self.store)
+        self.assertEqual(current["daily_api_usd"], limits["daily_api_usd"])
+        self.assertEqual(current["daily_api_calls"], 100)
 
 
 if __name__ == "__main__":

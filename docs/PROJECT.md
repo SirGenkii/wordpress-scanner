@@ -325,6 +325,77 @@ navigation à 320, 390 et 1 440 px passent également. La reprise après interru
 conserve la même tâche, avec ses manifestes et ses limites. La collecte locale
 est active et cette unification n'ajoute aucune campagne de découverte.
 
+**Accélération demandée ensuite le 30 novembre :** le réglage global de 1 à 4
+visites de sites distincts simultanées est implémenté, avec défaut 1 pour les
+bases existantes. Un seul orchestrateur conserve les tâches et leurs preuves ;
+les téléchargements s'exécutent dans des processus bornés. Les quotas GET sont
+partagés, avec admission avant démarrage et réservations atomiques avant chaque
+tentative. Les API fournisseur et les campagnes restent sous le même scheduler.
+Les mêmes hôtes, refus, dates, plafonds et reprises sont préservés.
+
+La validation synthétique utilise les vrais processus et réservations SQLite,
+sans réseau extérieur : quatre attentes artificielles prennent 0,745 s à une
+visite, 0,337 s à deux et 0,175 s à quatre. Cela démontre le chevauchement des
+attentes, pas un gain garanti sur la durée complète des campagnes. Les **1 119
+tests passent dans les deux chemins prescrits**. Le [bilan des pilotes](SMART_PROSPECTING.md)
+propose trois campagnes comparables ; aucune n'est lancée automatiquement.
+
+**Demande suivante du 30 novembre, mise en œuvre :** plafond de 20 pages par
+site pour les nouveaux contrôles, avec cinq pages par défaut. Le plafond global
+et le défaut de création sont distincts. Les revérifications de parcours ont
+un choix explicite de profondeur ; les contrôles déjà enregistrés gardent leur
+configuration. GET, durée, profondeur de liens, cadence et budgets API ne sont
+pas relevés.
+
+Les nouvelles campagnes gérées enchaînent la découverte et une phase de parcours
+sur leurs propres provenances WordPress actives. La valeur choisie est transmise
+aux enfants persistants, avec leurs quotas, sans recréer les recherches lors
+d'une reprise. Une sélection vide ne visite pas le reste du corpus. Les exclusions
+humaines et les limites sont conservées, y compris après interruption.
+
+Le suivi distingue désormais les pages réellement en cours de traitement, la
+limite de simultanéité et la dernière observation reçue. Les tâches sont cherchées
+uniquement dans les lots du manifeste courant ; l'affichage ne déduit pas deux
+tâches actives du seul réglage à deux. **1 148 tests passent dans les deux chemins
+prescrits**, et le plafond 20/défaut 5 ainsi que le nouveau récapitulatif sont
+vérifiés dans l'interface locale.
+
+**Demande suivante du 30 novembre, mise en œuvre :** utiliser DataForSEO par
+secteur et par fonction du site, sans imposer une ville. La console propose
+secteur, réservation, devis, commande, inscription/adhésion, hypothèse
+WooCommerce et une sonde PHP fixe. Les six premiers réutilisent Google Organic
+Standard avec deux requêtes exactes ; le preset PHP conserve son moteur de
+sélection spécialisé et sa majoration. L'aperçu des mots-clés et du coût des
+soumissions ne contacte pas le fournisseur.
+
+La France et la langue française sont des paramètres de recherche, distincts
+de l'adresse, de l'activité et du CMS observés. Les nouveaux profils conservent
+le parcours persistant, les provenances, les exclusions, les budgets partagés
+et les contrôles de pages existants. Business Listings et Domains by Technology
+sont étudiés, **non connectés**. Les exemples et tarifs vérifiés figurent dans
+[le guide de prospection](SMART_PROSPECTING.md#profils-dataforseo-sans-ville-obligatoire--incrément-du-30-novembre).
+Le rendement commercial des nouveaux profils reste à mesurer sur des essais
+comparables ; aucune campagne payante supplémentaire n'est lancée pour la
+validation de cet incrément.
+
+**Demande suivante du 30 novembre :** connecter les deux API étudiées, Business
+Listings et Domains by Technology. **Choix local mis en œuvre :** deux nouveaux
+types de campagne nationaux dans la même console, avec onze catégories métier
+vérifiées et les sélections WordPress/WooCommerce. Une campagne demande une page
+de 1 à 100 résultats, 50 par défaut, sans pagination automatique. L'aperçu
+gratuit expose le filtre et le coût maximal de la requête ; les mêmes accès,
+registres et limites s'appliquent, sans nouvelle autorisation financière.
+
+Les indications datées du fournisseur sont des provenances de découverte,
+distinctes du CMS et de l'identité observés sur les pages publiques. Le canal
+d'entreprises et les contrôles de parcours existants sont réutilisés, avec
+leurs plafonds, refus, exclusions et reprises. Les exports limités à un site
+ou une campagne incluent désormais leurs découvertes et contextes d'origine,
+sans ajouter les autres découvertes d'un lot partagé. La conservation et les
+conditions documentées sont précisées dans
+[les sources de découverte](DISCOVERY_SOURCES.md) et
+[le guide de prospection](SMART_PROSPECTING.md).
+
 ## 3. Principales faiblesses du plan initial
 
 | Sujet | Risque | Traitement proposé |
@@ -664,3 +735,30 @@ effectivement consultés pour cette revue, leur date et leurs limites. Le contr�
 la prise en charge des skills et les lectures effectives sont consignés dans
 [l'audit](AUDIT.md). Les autres liens techniques du README v0 restent des références
 héritées, sans nouvelle validation de leurs tarifs ou de leurs conditions pendant cet audit.
+
+## 13. Reprise et ordonnanceur local — 1 décembre 2026
+
+**Demande explicite du propriétaire :** reprendre après le relèvement des limites
+dans l'interface et DataForSEO, et permettre aux recherches de progresser pendant
+les parcours de sites. Les campagnes observées avaient épuisé la durée de leurs
+lots publics ; leur source API avait déjà terminé. Le bouton proposé par
+l'interface ne permettait pas de sortir de l'état terminal `limited`.
+
+**Choix local mis en œuvre :** une continuation explicite crée un lot fini pour
+les pages restantes admissibles. Les lots précédents, leurs compteurs, tentatives,
+refus et preuves restent conservés. Le plafond de pages porte sur toute la lignée,
+avec les limites actuelles éventuellement plus basses. La recherche payante n'est
+pas répétée. Une continuation sans page admissible est refusée avec un motif.
+
+Un seul orchestrateur reste propriétaire de la base. Il limite les tours publics
+gérés à huit pages et peut préparer les sources API d'autres campagnes pendant
+les téléchargements publics déjà lancés. Soumission Standard, attente et lecture
+des résultats sont persistantes ; les phases API ne créent pas un deuxième pool
+public ni un budget supplémentaire. Les écritures et analyses restent successives.
+Les connexions HTTP de réservation et les actions UI n'exécutent plus la maintenance
+du stockage à chaque ouverture ; le démarrage conserve cette maintenance.
+
+Le [guide du suivi](MONITORING.md#continuer-après-une-limite-et-suivre-les-deux-files)
+décrit les états et les limites de cette séparation. La recette complète et la
+reprise réelle sont consignées dans la roadmap ; ce changement reste local et
+ne constitue pas un déploiement VPS.

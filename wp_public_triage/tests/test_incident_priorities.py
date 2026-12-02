@@ -194,6 +194,7 @@ class IncidentCatalogTests(unittest.TestCase):
         result = incident_catalog(self.store, as_of=NOW)
         self.assertTrue(result["available"])
         self.assertEqual(result["total"], 0)
+        self.assertEqual(result["max_age_hours"], 48)
 
     def test_current_external_root_redirect_is_a_separate_review_with_dated_wp_proof(self):
         sid, _, _, _ = self.observation()

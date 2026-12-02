@@ -10,6 +10,7 @@ import base64
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 import http.client
+import ipaddress
 import json
 import multiprocessing
 import os
@@ -17,7 +18,8 @@ from pathlib import Path
 import re
 import ssl
 from typing import Mapping
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
+from datetime import datetime, timezone
 
 API_HOST = "api.dataforseo.com"
 ACCOUNT_PATH = "/v3/appendix/user_data"
@@ -26,6 +28,9 @@ SEARCH_COST_USD = Decimal("0.002")
 TASK_POST_PATH = "/v3/serp/google/organic/task_post"
 TASK_GET_PREFIX = "/v3/serp/google/organic/task_get/advanced/"
 TASKS_READY_PATH = "/v3/serp/google/organic/tasks_ready"
+BUSINESS_LISTINGS_PATH = "/v3/business_data/business_listings/search/live"
+DOMAINS_BY_TECHNOLOGY_PATH = "/v3/domain_analytics/technologies/domains_by_technology/live"
+DATABASE_MAX_RESULTS = 100
 STANDARD_SEARCH_COST_USD = Decimal("0.0006")
 FIXED_FR_PRESET = "undefined_key_fr"
 FIXED_FR_QUERY = '"Undefined array key" "wp-content" site:.fr'
@@ -50,6 +55,19 @@ def standard_search_cost(preset=None):
     if not isinstance(preset, str) or preset != FIXED_FR_PRESET:
         raise ProviderError("Preset de recherche Standard non reconnu.")
     return Decimal("0.003")
+
+
+def database_search_cost(source, limit=50):
+    """Reserve the complete requested result count, including unusable records."""
+    if type(limit) is not int or not 1 <= limit <= DATABASE_MAX_RESULTS:
+        raise ProviderError("Nombre de résultats entre 1 et 100 requis.")
+    if source == "business_listings":
+        per_item = Decimal("0.00036")
+    elif source == "technology":
+        per_item = Decimal("0.0012")
+    else:
+        raise ProviderError("Source de base DataForSEO inconnue.")
+    return Decimal("0.012") + limit * per_item
 
 
 def _check_preset_keyword(task, preset, *, reported_cost, indeterminate=False):
@@ -138,7 +156,8 @@ def _http_request(credentials: Credentials, method: str, path: str,
                   payload: list | None, timeout: float) -> tuple[int, bytes]:
     """One TLS request. http.client does not follow redirects or use proxy env vars."""
     allowed = (method, path) in {("GET", ACCOUNT_PATH), ("POST", SEARCH_PATH),
-                                 ("POST", TASK_POST_PATH), ("GET", TASKS_READY_PATH)}
+                                 ("POST", TASK_POST_PATH), ("GET", TASKS_READY_PATH),
+                                 ("POST", BUSINESS_LISTINGS_PATH), ("POST", DOMAINS_BY_TECHNOLOGY_PATH)}
     allowed |= method == "GET" and path.startswith(TASK_GET_PREFIX) and bool(TASK_ID.fullmatch(path[len(TASK_GET_PREFIX):]))
     if not allowed:
         raise ProviderError("Endpoint API non autorisé.")
@@ -467,3 +486,202 @@ class DataForSEOClient:
                 ids.append(task_id)
         return {"cost_usd": str(cost), "request_id": self._text(task.get("id"), 200), "task_ids": ids,
                 "payload": {"task_ids": ids, "provider_status_code": task.get("status_code")}}
+
+    @staticmethod
+    def _database_payload(source, selector, *, limit=50, country="FR"):
+        """Finite first-page scopes, validated without account or network access."""
+        database_search_cost(source, limit)
+        if country != "FR":
+            raise ProviderError("Cette collecte de bases est limitée à la France.")
+        if source == "business_listings":
+            if not isinstance(selector, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,99}", selector):
+                raise ProviderError("Identifiant de catégorie DataForSEO invalide.")
+            return [{"categories": [selector], "filters": [["address_info.country_code", "=", country],
+                     "and", ["url", "like", "http%"]],
+                     "limit": limit}]
+        # Use the catalog's canonical names with the documented `technologies`
+        # selector. Its WordPress reverse-lookup example uses this exact case:
+        # https://dataforseo.com/blog/website-technologies-with-domain-analytics-api
+        names = {"wordpress": "WordPress", "woocommerce": "WooCommerce"}
+        if not isinstance(selector, str) or selector not in names:
+            raise ProviderError("Technologie WordPress ou WooCommerce requise.")
+        return [{"technologies": [names[selector]],
+                 "filters": ["country_iso_code", "=", country], "mode": "as_is",
+                 "order_by": ["last_visited,desc"], "limit": limit}]
+
+    def _database_clean(self, value):
+        """Only generated request trees pass here; redact their string leaves."""
+        if isinstance(value, dict):
+            return {key: self._database_clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [self._database_clean(item) for item in value]
+        return self._text(value, 8192) if isinstance(value, str) else value
+
+    @staticmethod
+    def _database_url(value):
+        """Reject unsafe literal destinations without doing DNS during parsing.
+
+        A hostname passing this syntax check is not proved public: the existing
+        collector must still resolve and pin public IPs, enforce TLS and robots.
+        """
+        if not isinstance(value, str) or not value or len(value) > 8192 or re.search(r"[\x00-\x20\x7f]", value):
+            return None
+        try:
+            parsed = urlsplit(value)
+            if parsed.scheme not in {"http", "https"} or parsed.username is not None or parsed.password is not None:
+                return None
+            host = (parsed.hostname or "").rstrip(".").lower()
+            if not host or "%" in host or "\\" in host:
+                return None
+            port = 443 if parsed.scheme == "https" else 80
+            if parsed.port not in {None, port}:
+                return None
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                host = host.encode("idna").decode("ascii")
+                labels = host.split(".")
+                if (len(host) > 253 or len(labels) < 2
+                        or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+                        or host.endswith((".localhost", ".local", ".internal", ".lan", ".home", ".test", ".invalid"))):
+                    return None
+            else:
+                if (not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_unspecified
+                        or isinstance(ip, ipaddress.IPv6Address) and (ip.ipv4_mapped or any(
+                            ip in ipaddress.ip_network(prefix) for prefix in
+                            ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")))):
+                    return None
+                host = str(ip)
+            if any(key.lower() in {"action", "logout", "add-to-cart", "_wpnonce"}
+                   for key in parse_qs(parsed.query, keep_blank_values=True)):
+                return None
+            return urlunsplit((parsed.scheme, "[" + host + "]" if ":" in host else host,
+                               parsed.path or "/", parsed.query, ""))
+        except (ValueError, UnicodeError):
+            return None
+
+    def _database_facts(self, source, selector, item):
+        """A narrow public-data projection, never a current local CMS verdict."""
+        fields = ("title", "original_title", "description", "category", "address", "phone", "cid",
+                  "place_id", "check_url", "last_updated_time", "first_seen") if source == "business_listings" else (
+                  "title", "description", "domain", "last_visited", "country_iso_code", "language_code",
+                  "content_language_code")
+        facts = {key: self._text(item[key], 2000 if key in {"title", "description", "address"} else 1000)
+                 for key in fields if isinstance(item.get(key), str)}
+        facts.update(requested_category=selector) if source == "business_listings" else facts.update(requested_technology=selector)
+        if source == "business_listings":
+            for key in ("category_ids", "additional_categories"):
+                if isinstance(item.get(key), list):
+                    facts[key] = [self._text(value, 200) for value in item[key][:30] if isinstance(value, str)]
+            if isinstance(item.get("address_info"), dict):
+                facts["address_info"] = {key: self._text(item["address_info"][key], 1000)
+                    for key in ("borough", "address", "city", "zip", "region", "country_code")
+                    if isinstance(item["address_info"].get(key), str)}
+            if isinstance(item.get("contact_info"), list):
+                facts["contact_info"] = [{key: self._text(contact[key], 1000)
+                    for key in ("type", "value", "source") if isinstance(contact.get(key), str)}
+                    for contact in item["contact_info"][:20] if isinstance(contact, dict)]
+        else:
+            for key in ("phone_numbers", "emails"):
+                if isinstance(item.get(key), list):
+                    facts[key] = [self._text(value, 320) for value in item[key][:10] if isinstance(value, str)]
+            technologies = item.get("technologies")
+            if isinstance(technologies, dict):
+                facts["technologies"] = {}
+                for group, categories in {"content": ("cms", "blogs"), "sales": ("ecommerce",)}.items():
+                    raw = technologies.get(group)
+                    if isinstance(raw, dict):
+                        clean = {category: [self._text(value, 200) for value in raw[category][:30] if isinstance(value, str)]
+                                 for category in categories if isinstance(raw.get(category), list)}
+                        if clean:
+                            facts["technologies"][group] = clean
+        return self._database_clean(facts)
+
+    def _database_result(self, task, *, source, selector, payload, cost):
+        reported = str(cost)
+        request_id = task.get("id")
+        if not isinstance(request_id, str) or not TASK_ID.fullmatch(request_id):
+            raise ProviderError("Identifiant de tâche de base absent ou invalide.", reported_cost=reported)
+        data = task.get("data")
+        if data is not None:
+            if not isinstance(data, dict) or any(key in data and data[key] != value for key, value in payload[0].items()):
+                raise ProviderError("Portée retournée incohérente avec la recherche de base.", reported_cost=reported)
+        results = task.get("result")
+        if results is None and task.get("status_code") == 40102:
+            results = []
+        if not isinstance(results, list) or len(results) > 1:
+            raise ProviderError("Structure de résultat de base invalide.", reported_cost=reported)
+        raw_items, total = [], None
+        for result in results:
+            if not isinstance(result, dict):
+                raise ProviderError("Structure de résultat de base invalide.", reported_cost=reported)
+            count_key = "count" if source == "business_listings" else "items_count"
+            candidates = result.get("items")
+            # The documented counters establish an empty result independently
+            # from an omitted/null collection. Do not infer this from false,
+            # strings, missing counters or an otherwise successful status alone.
+            explicit_empty = (type(result.get(count_key)) is int and result[count_key] == 0
+                              and type(result.get("total_count")) is int and result["total_count"] == 0)
+            if candidates is None and (task.get("status_code") == 40102 or explicit_empty):
+                candidates = []
+            if not isinstance(candidates, list) or len(candidates) > payload[0]["limit"]:
+                raise ProviderError("Nombre ou structure des éléments de base invalide.", reported_cost=reported)
+            if count_key in result and (type(result[count_key]) is not int or result[count_key] != len(candidates)):
+                raise ProviderError("Comptage des résultats de base incohérent.", reported_cost=reported)
+            if "total_count" in result:
+                if type(result["total_count"]) is not int or result["total_count"] < len(candidates):
+                    raise ProviderError("Total des résultats de base invalide.", reported_cost=reported)
+                total = result["total_count"]
+            raw_items.extend(candidates)
+        items, by_url, excluded = [], {}, []
+        received = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        expected_type = "business_listing" if source == "business_listings" else "domain_technology_item"
+        for rank, item in enumerate(raw_items, 1):
+            if not isinstance(item, dict) or item.get("type") != expected_type:
+                raise ProviderError("Type de résultat de base inattendu.", reported_cost=reported)
+            facts = self._database_facts(source, selector, item)
+            if source == "business_listings":
+                raw_url = self._text(item.get("url"), 8192)
+            else:
+                domain = self._text(item.get("domain"), 253)
+                # The provider returns a domain, not an observed scheme or URL.
+                raw_url = "https://" + domain + "/" if domain and not re.search(r"[:/?#@]", domain) else ""
+                facts["entry_url_policy"] = "https_root_from_provider_domain"
+            url = self._database_url(raw_url)
+            if url is None:
+                excluded.append({"rank": rank, "reason": "URL absente ou non admissible avant visite", "provider_evidence": facts})
+                continue
+            facts["source_url"] = raw_url
+            if url in by_url:
+                by_url[url]["provider_evidence"]["records"].append(facts)
+                continue
+            record = {"url": url, "title": self._text(item.get("title"), 2000),
+                      "description": self._text(item.get("description"), 2000),
+                      "domain": urlsplit(url).hostname, "rank": rank, "type": "organic",
+                      "resolution_state": "direct_url", "provider_evidence": {
+                          "source": "dataforseo_" + ("business_listings" if source == "business_listings" else "domains_by_technology"),
+                          "request_id": self._text(request_id, 200), "received_at": received,
+                          "requested_country": "FR", "classification_only": True, "records": [facts]}}
+            items.append(record)
+            by_url[url] = record
+        clean_payload = {"request": self._database_clean(payload), "request_id": self._text(request_id, 200),
+            "cost_usd": reported, "provider_status_code": task.get("status_code"), "items": items,
+            "source": source, "received_at": received, "returned_count": len(raw_items), "eligible_count": len(items),
+            "excluded_items": excluded, "total_count": total,
+            "more_results_available": total > len(raw_items) if total is not None else None}
+        return {"state": "done", "cost_usd": reported, "request_id": self._text(request_id, 200), "items": items,
+                "provider_status_code": task.get("status_code"), "payload": clean_payload}
+
+    def business_listings(self, category, *, limit=50, country="FR"):
+        """One paid first-page category lookup; never retry or paginate implicitly."""
+        payload = self._database_payload("business_listings", category, limit=limit, country=country)
+        task, cost = self._validate(self._request("POST", BUSINESS_LISTINGS_PATH, payload),
+            database_search_cost("business_listings", limit), accepted_statuses=(20000, 40102), require_result=False)
+        return self._database_result(task, source="business_listings", selector=category, payload=payload, cost=cost)
+
+    def domains_by_technology(self, technology, *, limit=50, country="FR"):
+        """Provider classification is a dated hint to qualify, never a CMS proof."""
+        payload = self._database_payload("technology", technology, limit=limit, country=country)
+        task, cost = self._validate(self._request("POST", DOMAINS_BY_TECHNOLOGY_PATH, payload),
+            database_search_cost("technology", limit), accepted_statuses=(20000, 40102), require_result=False)
+        return self._database_result(task, source="technology", selector=technology, payload=payload, cost=cost)

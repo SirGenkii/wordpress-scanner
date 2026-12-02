@@ -17,7 +17,8 @@ from .corpus import corpus_snapshot
 from .front import front_report
 from .link_policy import (all_publication_proofs_are_helpers, is_technical_helper_proof,
                           read_link_policy_assessments)
-from .paths import create_path_check, is_utility_url, path_report, run_path_check
+from .paths import (DEFAULT_PAGES_PER_SITE, MAX_PAGES_PER_SITE, create_path_check,
+                    is_utility_url, path_report, run_path_check)
 from .storage import dumps, now, site_key
 
 
@@ -121,7 +122,16 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
     if type(max_age_hours) is not int or not 1 <= max_age_hours <= 168:
         raise ValueError("Fraîcheur entre 1 et 168 heures requise")
     clock = _clock(as_of)
-    helper_assessments = read_link_policy_assessments(store, as_of=clock, max_age_hours=max_age_hours)
+    # Keep the existing recent-only helper policy for the active report. Also
+    # read the stored classifications for old observations when evaluating the
+    # aggregate historical count. This does not prepare new classifications.
+    oldest = store.one("SELECT MIN(observed_at) oldest FROM observations")
+    oldest_date = _date(oldest["oldest"]) if oldest else None
+    history_hours = (max(max_age_hours, int((clock - oldest_date).total_seconds() // 3600) + 1)
+                     if oldest_date is not None else max_age_hours)
+    historical_helpers = read_link_policy_assessments(store, as_of=clock, max_age_hours=history_hours)
+    helper_assessments = {key: assessment for key, assessment in historical_helpers.items()
+                          if _fresh(assessment.get("facts", {}).get("source_observed_at"), clock, max_age_hours)}
     corpus = corpus_snapshot(store)
     from .source_triage import is_root_url, source_triage_report
     sources = source_triage_report(store, max_age_hours=max_age_hours, as_of=clock, include_observations=True)
@@ -150,6 +160,7 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
                          if observation.get("observation_id") is not None and observation.get("result")}
     latest = {}
     checked = set()
+    ever_checked = set()
     publications = {}
     source_pages = {}
 
@@ -196,6 +207,9 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
     for batch in store.rows("SELECT id,config_json FROM batches WHERE source='path_check' ORDER BY rowid"):
         report = path_report(store, batch["id"])
         for page in report["pages"]:
+            date = _date(page.get("observed_at"))
+            if page["observation_id"] is not None and date is not None and date <= clock:
+                ever_checked.add(page["site_id"])
             if _fresh(page.get("observed_at"), clock, max_age_hours):
                 checked.add(page["site_id"])
             add(page["site_id"], page["url"], page.get("observed_at"), page["observation_id"],
@@ -247,30 +261,37 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
     eligible = [site_id for site_id in by_id if site_id in client_ids and wordpress[site_id]["state"] in DETECTED_STATES]
     eligible_groups = {groups[site_id] for site_id in eligible}
     checked_groups = {groups[site_id] for site_id in checked if site_id in groups}
+    ever_checked_groups = {groups[site_id] for site_id in ever_checked if site_id in groups}
     unchecked = []
     for canonical in sorted(eligible_groups - checked_groups):
         members = [site_id for site_id in eligible if groups[site_id] == canonical]
         # Prefer HTTPS when the alias is already proved; do not invent it.
         unchecked.append(sorted(members, key=lambda site_id: (not by_id[site_id]["site"].startswith("https://"), site_id))[0])
-    dossiers, excluded = {}, []
+    dossiers, excluded, stale_groups = {}, [], set()
     for row in latest.values():
         site_id = row["site_id"]
-        if not _fresh(row["observed_at"], clock, max_age_hours):
+        observed_at = _date(row["observed_at"])
+        if observed_at is None or observed_at > clock:
             continue
-        if all_publication_proofs_are_helpers(publications.get((site_id, row['url']), []), helper_assessments):
-            excluded.append({'site_id': site_id, 'url': row['url'], 'reason': 'technical_helper_not_document'})
+        recent = _fresh(row["observed_at"], clock, max_age_hours)
+        # Old observations may contribute ONLY to an aggregate count. They
+        # cannot enter the current dossiers, exclusions or retry selections.
+        assessments = helper_assessments if recent else historical_helpers
+        row_excluded = excluded if recent else []
+        if all_publication_proofs_are_helpers(publications.get((site_id, row['url']), []), assessments):
+            row_excluded.append({'site_id': site_id, 'url': row['url'], 'reason': 'technical_helper_not_document'})
             continue
         if is_utility_url(row["url"]):
-            excluded.append({"site_id": site_id, "url": row["url"], "reason": "technical_utility_not_document"})
+            row_excluded.append({"site_id": site_id, "url": row["url"], "reason": "technical_utility_not_document"})
             continue
         front = row["front"]
         if front.get("triage", {}).get("state") != "needs_review":
             if row.get("simultaneous_observations"):
-                excluded.append({"site_id": site_id, "url": row["url"], "reason": "conflicting_channels_at_same_time",
-                                 "observations": row["simultaneous_observations"]})
+                row_excluded.append({"site_id": site_id, "url": row["url"], "reason": "conflicting_channels_at_same_time",
+                                     "observations": row["simultaneous_observations"]})
             continue
         if wordpress[site_id]["state"] not in DETECTED_STATES:
-            excluded.append({"site_id": site_id, "url": row["url"], "reason": "wordpress_not_detected"})
+            row_excluded.append({"site_id": site_id, "url": row["url"], "reason": "wordpress_not_detected"})
             continue
         findings = []
         for finding in front.get("findings", []):
@@ -283,12 +304,12 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
                 published = False
                 for edge in publications.get((site_id, row["url"]), []):
                     proof = edge.get("evidence", {})
-                    if is_technical_helper_proof(proof, helper_assessments):
+                    if is_technical_helper_proof(proof, assessments):
                         continue
                     source_id = proof.get("source_observation_id")
                     if (proof.get("kind") != "published_internal_link" or not source_id
                             or proof.get("url") != row["url"]
-                            or not _fresh(proof.get("source_observed_at"), clock, max_age_hours)):
+                            or not _fresh(proof.get("source_observed_at"), clock if recent else observed_at, max_age_hours)):
                         continue
                     if source_id not in source_pages:
                         source_row = store.one("SELECT observed_at,page_json FROM observations WHERE id=?", (source_id,))
@@ -301,15 +322,18 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
                         published = True
                         # Retain a current publication even if the latest error
                         # was independently observed by the browser afterwards.
-                        if edge not in row["link_proofs"]:
+                        if recent and edge not in row["link_proofs"]:
                             row["link_proofs"].append(edge)
                 if not root and not published:
-                    excluded.append({"site_id": site_id, "url": row["url"], "reason": "unpublished_or_stale_reference_error"})
+                    row_excluded.append({"site_id": site_id, "url": row["url"], "reason": "unpublished_or_stale_reference_error"})
                     continue
             findings.append(finding)
         if not findings:
             continue
         canonical = groups[site_id]
+        if not recent:
+            stale_groups.add(canonical)
+            continue
         dossier = dossiers.setdefault(canonical, {"canonical_site_id": canonical, "site_ids": [],
                                       "sites": [], "wordpress": [], "signals": []})
         if site_id not in dossier["site_ids"]:
@@ -324,11 +348,17 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
         canonical = dossier['canonical_site_id']
         dossier['roles'] = (['client'] if canonical in client_groups else []) + (['agency'] if canonical in agency_groups else [])
     return {"version": VERSION, "generated_at": clock.isoformat(timespec="seconds"), "max_age_hours": max_age_hours,
-            "summary": {"count": len(sites), "eligible_wordpress_sites": len(eligible_groups),
+            "summary": {"count": len(sites), "max_age_hours": max_age_hours,
+                        "corpus_sites_total": len(corpus["sites"]),
+                        "eligible_wordpress_sites": len(eligible_groups),
                         "eligible_wordpress_identities": len(eligible),
                         "probable_wordpress_sites": sum(value["state"] == "probable" for site_id, value in wordpress.items() if site_id in client_ids),
                         "checked_wordpress_sites": len(eligible_groups & checked_groups),
+                        "checked_wordpress_sites_total": len(eligible_groups & ever_checked_groups),
+                        "checked_wordpress_sites_stale": len((eligible_groups & ever_checked_groups) - checked_groups),
+                        "never_checked_wordpress_sites": len(eligible_groups - ever_checked_groups),
                         "unchecked_wordpress_sites": len(unchecked),
+                        "stale_anomaly_sites": len(stale_groups - dossiers.keys()),
                         "client_anomaly_sites": sum('client' in dossier['roles'] for dossier in sites),
                         "agency_anomaly_sites": sum(dossier['roles'] == ['agency'] for dossier in sites),
                         "agency_channel_anomaly_sites": sum('agency' in dossier['roles'] for dossier in sites),
@@ -341,6 +371,8 @@ def wordpress_anomaly_report(store, *, max_age_hours=48, as_of=None):
             "limitations": ["Détection WordPress et anomalie sont deux preuves datées distinctes ; un historique ne certifie pas le CMS actuel.",
                             "Une URL manquante ne compte que racine reçue ou lien interne publié récemment ; aucune conclusion de panne globale.",
                             "Refus, erreurs réseau et états inconnus ne sont pas des anomalies comptées ; aucune compromission déduite.",
+                            "Parcours historiques : sites WordPress éligibles ayant au moins une observation de parcours datée, même ancienne, dédupliqués comme les sites récents.",
+                            "Constats anciens : compteur conservateur, sans dossiers ni sélection ; dernières observations anciennes encore admissibles, hors sites avec constat récent. Les preuves anciennes absentes, notamment les publications de pages propres aux agences, ne sont pas reconstituées.",
                             "Les propres pages des agences sont un canal distinct, sans relation cliente créée ; les contrôles en attente concernent le corpus clients.",
                             "Rapprochement limité aux alias permanents racine vers racine prouvés du même hôte avec/sans www."]}
 
@@ -361,21 +393,39 @@ def _load(store, campaign_id):
     return manifest
 
 
-def create_anomaly_campaign(store, site_ids=None, *, limit=100, pages_per_site=5):
-    """Persist an explicit finite selection; no child or network is started."""
+def _campaign_options(limit, pages_per_site):
     if type(limit) is not int or not 1 <= limit <= MAX_SITES:
         raise ValueError("Sélection de 1 à 100 sites requise")
-    if type(pages_per_site) is not int or not 1 <= pages_per_site <= 5:
-        raise ValueError("De 1 à 5 pages par site requises")
-    report = wordpress_anomaly_report(store)
+    if type(pages_per_site) is not int or not 1 <= pages_per_site <= MAX_PAGES_PER_SITE:
+        raise ValueError(f"De 1 à {MAX_PAGES_PER_SITE} pages par site requises")
+
+
+def create_anomaly_campaign(store, site_ids=None, *, limit=100, pages_per_site=DEFAULT_PAGES_PER_SITE):
+    """Persist an explicit finite selection after a fresh eligibility report."""
+    _campaign_options(limit, pages_per_site)
+    if site_ids is not None and (not isinstance(site_ids, (list, tuple))
+                                or any(type(site_id) is not int or site_id < 1 for site_id in site_ids)):
+        raise ValueError("Liste d'identifiants de sites requise")
+    inventory = wordpress_anomaly_report(store)
+    return _create_campaign_from_inventory(store, inventory, site_ids, limit=limit, pages_per_site=pages_per_site)
+
+
+def _create_campaign_from_inventory(store, inventory, site_ids=None, *, limit=100,
+                                    pages_per_site=DEFAULT_PAGES_PER_SITE):
+    """Create from a fresh internal inventory already computed by the worker.
+
+    This private path avoids rebuilding the complete report while the worker
+    atomically links a new child manifest to its parent. It is not a public
+    eligibility override; source and human decisions remain checked at execution.
+    """
+    _campaign_options(limit, pages_per_site)
     if site_ids is None:
-        selected = report["unchecked_wordpress_site_ids"][:limit]
-    else:
-        if not isinstance(site_ids, (list, tuple)) or any(type(site_id) is not int or site_id < 1 for site_id in site_ids):
-            raise ValueError("Liste d'identifiants de sites requise")
-        selected = list(dict.fromkeys(site_ids))
-        if len(selected) > limit or not set(selected) <= set(report["eligible_wordpress_site_ids"]):
-            raise ValueError("La sélection doit contenir des WordPress détectés actifs et respecter la limite")
+        site_ids = inventory["unchecked_wordpress_site_ids"][:limit]
+    if not isinstance(site_ids, (list, tuple)) or any(type(site_id) is not int or site_id < 1 for site_id in site_ids):
+        raise ValueError("Liste d'identifiants de sites requise")
+    selected = list(dict.fromkeys(site_ids))
+    if len(selected) > limit or not set(selected) <= set(inventory["eligible_wordpress_site_ids"]):
+        raise ValueError("La sélection doit contenir des WordPress détectés actifs et respecter la limite")
     if not selected:
         raise ValueError("Aucun WordPress détecté restant à contrôler dans cette sélection")
     manifest = {"id": uuid.uuid4().hex[:12], "version": VERSION, "created_at": now(), "state": "pending",
@@ -404,8 +454,9 @@ def anomaly_campaign_report(store, campaign_id):
                         "global_anomaly_sites": global_report["summary"]["count"]}, "network_calls": 0}
 
 
-def run_anomaly_campaign(store, campaign_id, *, collector=collect_page, progress=print, stop_after_batches=None):
-    """Resume the persisted finite plan, retaining every child's original quota."""
+def run_anomaly_campaign(store, campaign_id, *, collector=collect_page, progress=print, stop_after_batches=None,
+                         include_report=True):
+    """Resume the plan and optionally render its report from the persisted facts."""
     if stop_after_batches is not None and (type(stop_after_batches) is not int or stop_after_batches < 1):
         raise ValueError("stop_after_batches doit être un entier positif")
     manifest = _load(store, campaign_id)
@@ -440,4 +491,6 @@ def run_anomaly_campaign(store, campaign_id, *, collector=collect_page, progress
     finally:
         with store.transaction():
             _save(store, manifest)
-    return anomaly_campaign_report(store, campaign_id)
+    if include_report:
+        return anomaly_campaign_report(store, campaign_id)
+    return {"state": manifest["state"], "campaign": manifest}

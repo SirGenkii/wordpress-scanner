@@ -5,6 +5,7 @@ import csv
 import hashlib
 import io
 import json
+from collections import defaultdict
 
 from .exporting import batch_report, safe_cell
 from .qualification import qualification_report
@@ -48,16 +49,19 @@ def _hunt_progress(store):
             "stop_reason": hunt.get("stop_reason"), "completed_actions": len(hunt.get("actions", []))}
 
 
-def snapshot(store, batch_id=None):
+def snapshot(store, batch_id=None, *, compact=False):
     # One read snapshot keeps the change marker aligned with all displayed facts,
     # even when a collector commits while the response is being assembled.
     opened = not store.db.in_transaction
     if opened:
         store.db.execute("BEGIN")
     try:
-        result = _snapshot(store, batch_id)
-        from .paths import attach_paths
-        attach_paths(store, result)
+        result = _snapshot(store, batch_id, compact=compact)
+        if compact:
+            _attach_compact_paths(store, result)
+        else:
+            from .paths import attach_paths
+            attach_paths(store, result)
         result["hunt"] = _hunt_progress(store)
         qualified = set((result["hunt"] or {}).get("qualified_site_ids", []))
         for site in result.get("sites", []):
@@ -79,7 +83,108 @@ def compact_snapshot(store, batch_id=None):
     human decisions, unknown states and dated WordPress evidence cannot diverge.
     Public source trees and observation histories are fetched from /api/site only.
     """
-    return compact_state(snapshot(store, batch_id))
+    return compact_state(snapshot(store, batch_id, compact=True))
+
+
+def _attach_compact_front(store, state):
+    """Project the exact displayed observation's front state and asset states.
+
+    Do not load the raw page/observation tree or older analyses merely to
+    produce the list badge. Missing current analysis is still not_analyzed.
+    """
+    from .front_analysis import FRONT_ANALYZER_VERSION
+    from .storage import site_key
+    ids = json.dumps(sorted({site["observation_id"] for site in state["sites"]
+                            if site.get("observation_id") is not None}))
+    selected = {row["observation_id"]: row for row in store.rows("""
+        SELECT o.id observation_id,t.url,o.observed_at,a.id analysis_id,a.analyzed_at,
+               json_extract(a.result_json,'$.triage.state') triage_state,
+               json_type(a.result_json) result_type
+        FROM json_each(?) j JOIN observations o ON o.id=j.value
+        JOIN tasks t ON t.id=o.task_id AND t.kind='client'
+        LEFT JOIN front_analyses a ON a.observation_id=o.id AND a.analyzer_version=?
+    """, (ids, FRONT_ANALYZER_VERSION))}
+    assets = defaultdict(list)
+    for row in store.rows("""
+        SELECT a.observation_id,json_extract(a.result_json,'$.triage.state') triage_state
+        FROM json_each(?) j JOIN front_assets a ON a.observation_id=j.value
+        JOIN tasks t ON t.id=a.asset_task_id
+    """, (ids,)):
+        assets[row["observation_id"]].append(row["triage_state"] or "unknown")
+    for site in state["sites"]:
+        row = selected.get(site.get("observation_id"))
+        if row is None or site_key(row["url"]) != site["site"]:
+            site["front"] = {"observation_id": None, "observed_at": None, "analyzed_at": None,
+                             "triage": {"state": "not_analyzed"}}
+            continue
+        if row["analysis_id"] is None or row["result_type"] in (None, "null"):
+            triage = "not_analyzed"
+        else:
+            states = [row["triage_state"] or "unknown", *assets[row["observation_id"]]]
+            triage = "needs_review" if "needs_review" in states else "unknown" if "unknown" in states else "no_signal"
+        site["front"] = {"observation_id": row["observation_id"], "observed_at": row["observed_at"],
+                         "analyzed_at": row["analyzed_at"], "triage": {"state": triage}}
+    return state
+
+
+def _attach_compact_paths(store, state):
+    """Read the same latest explicit checks as attach_paths, without raw HTML.
+
+    A task shared by several sites retains the same attribution as
+    paths._selection: first non-excluded edge, or first edge if all excluded.
+    Only the compact state is projected; details use the original report.
+    """
+    from .front_analysis import FRONT_ANALYZER_VERSION
+    from .paths import VERSION as PATH_VERSION, _batch as path_batch, _excluded_path_site_ids
+    latest = {}
+    for row in store.rows("SELECT id,config_json FROM batches WHERE source='path_check' ORDER BY rowid"):
+        for selected in json.loads(row["config_json"]).get("refresh_selections", []):
+            latest[selected["site_id"]] = row["id"]
+    sites_by_batch = defaultdict(list)
+    for site in state["sites"]:
+        batch_id = latest.get(site["site_id"])
+        if batch_id:
+            sites_by_batch[batch_id].append(site)
+    for batch_id, sites in sites_by_batch.items():
+        batch = path_batch(store, batch_id)
+        config = batch["config"]
+        excluded = _excluded_path_site_ids(config)
+        selections = {row["site_id"] for row in config["refresh_selections"]}
+        edges = defaultdict(list)
+        for row in store.rows("""
+            SELECT e.task_id,json_extract(e.evidence_json,'$.site_id') site_id
+            FROM tasks t JOIN task_edges e ON e.task_id=t.id
+            WHERE t.batch_id=? ORDER BY e.id
+        """, (batch_id,)):
+            edges[row["task_id"]].append(row["site_id"])
+        states = defaultdict(set)
+        for row in store.rows("""
+            SELECT t.id task_id,CASE WHEN f.id IS NOT NULL
+                THEN json_extract(f.result_json,'$.triage.state')
+                ELSE json_extract(a.result_json,'$.front.triage.state') END triage_state
+            FROM tasks t LEFT JOIN observations o ON o.task_id=t.id
+            LEFT JOIN path_analyses a ON a.observation_id=o.id AND a.analyzer_version=?
+            LEFT JOIN front_analyses f ON f.observation_id=o.id AND f.analyzer_version=?
+            WHERE t.batch_id=? ORDER BY t.id
+        """, (PATH_VERSION, FRONT_ANALYZER_VERSION, batch_id)):
+            choices = edges[row["task_id"]]
+            if not choices:
+                raise ValueError("Attribution de parcours absente")
+            site_id = next((site_id for site_id in choices if site_id not in excluded), choices[0])
+            if site_id not in selections:
+                raise ValueError("Attribution de parcours inconnue")
+            states[site_id].add(row["triage_state"] or "unknown")
+        for site in sites:
+            observed_states = states[site["site_id"]]
+            triage = ("needs_review" if "needs_review" in observed_states else
+                      "unknown" if "unknown" in observed_states or not observed_states else "no_signal")
+            site["paths"] = {"batch_id": batch_id, "state": batch["state"], "triage": {"state": triage}}
+    return state
+
+
+def _attach_view(store, state, compact):
+    front = _attach_compact_front(store, state) if compact else attach_front(store, state)
+    return attach_browser(store, front)
 
 
 def compact_state(state):
@@ -134,18 +239,18 @@ def compact_state(state):
     return result
 
 
-def _snapshot(store, batch_id=None):
+def _snapshot(store, batch_id=None, *, compact=False):
     """Lire le corpus sans déclencher de collecte, d'analyse ou de décision."""
     if batch_id is None or batch_id == "all":
         from .corpus import corpus_snapshot
-        result = corpus_snapshot(store)
+        result = corpus_snapshot(store, compact=compact)
         if not result["batches"]:
             result["batch"] = None
-        return attach_browser(store, attach_front(store, result))
+        return _attach_view(store, result, compact)
     batches, batch = _batch_context(store, batch_id)
     all_lists = lists(store)
     if batch is None:
-        return attach_browser(store, attach_front(store, {"batch": None, "batches": [], "sites": [], "lists": all_lists, "refreshes": []}))
+        return _attach_view(store, {"batch": None, "batches": [], "sites": [], "lists": all_lists, "refreshes": []}, compact)
     if batch["source"] in {"refresh", "front_check", "browser", "path_check"}:
         raise ValueError("Sélectionner le lot de découverte parent pour revoir le corpus")
     report = batch_report(store, batch["id"])
@@ -181,9 +286,9 @@ def _snapshot(store, batch_id=None):
                     notes_count=len(review["notes"]),
                     agencies=[{"id": agency, "name": agencies[agency]["name"], "site": agencies[agency]["site"]}
                               for agency in site["agency_ids"] if agency in agencies])
-    return attach_browser(store, attach_front(store, {"batch": batch, "batches": batches, "sites": sites, "lists": all_lists,
+    return _attach_view(store, {"batch": batch, "batches": batches, "sites": sites, "lists": all_lists,
             "refreshes": refreshes, "api_global": report["summary"]["api_global"],
-            "business": report.get("business")}))
+            "business": report.get("business")}, compact)
 
 
 def site_detail(store, batch_id, site_id):

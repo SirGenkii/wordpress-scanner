@@ -64,6 +64,25 @@ class PathExpansionTests(unittest.TestCase):
         self.assertEqual(plan['network_calls'], 0)
         self.assertEqual(before, list(self.store.db.iterdump()))
 
+    def test_twenty_published_seeds_keep_fixed_depth_and_original_first_pass(self):
+        first = self.first_pass(BODY + ''.join(f'<a href="/service-{i}/">Service {i}</a>' for i in range(30)))
+        before = self.store.batch(first)
+        plan = expansion_candidates(self.store, owner='deep', limit=1, pages_per_site=20)
+        self.assertEqual(plan['summary']['selected_urls'], 20)
+        child = create_path_expansion(self.store, owner='deep', limit=1, pages_per_site=20)
+        pages = {item['url']: html_page(item['url'], BODY, fetched_at=now())
+                 for site in plan['sites'] for item in site['candidates']}
+        report = run_path_expansion(self.store, child, collector=FakeCollector(pages), progress=lambda _: None)
+        self.assertEqual(report['state'], 'complete')
+        self.assertEqual(report['summary']['observed_pages'], 20)
+        self.assertEqual(report['limits']['pages_per_site'], 20)
+        self.assertEqual(report['limits']['max_depth'], 2)
+        self.assertEqual(report['limits']['max_gets'], 200)
+        self.assertEqual(self.store.batch(first), before)
+        for value in (0, 21, True, 20.0, '20', None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                expansion_candidates(self.store, pages_per_site=value)
+
     def test_never_expanded_site_precedes_repeat_even_with_lower_local_url_rank(self):
         child = create_path_expansion(self.store, owner='fair', limit=1, pages_per_site=1)
         before = self.store.batch(child)

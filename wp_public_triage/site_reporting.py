@@ -1,5 +1,6 @@
 """Vue par identité de site, sans perdre les relations ni les observations sources."""
 from datetime import datetime, timezone
+from collections import defaultdict
 
 
 def _observed_order(row):
@@ -53,13 +54,16 @@ def site_report(relations, observations, batch_id, direct_sites=()):
         site["claim_ids"].extend(claim["id"] for claim in claims)
         site["sources"].update(claim["data"]["source_url"] for claim in claims
                                if claim["data"].get("source_url"))
+    observations_by_site = defaultdict(list)
+    for row in observations:
+        observations_by_site[row["site"]].append(row)
     for site in sites.values():
         site["agency_ids"] = sorted(site["agency_ids"])
         site["sources"] = sorted(site["sources"])
         decisions = {review["decision"] for review in site["reviews"]}
         site["human_decision"] = (next(iter(decisions)) if len(decisions) == 1
                                   else "mixed" if decisions else "not_reviewed")
-        rows = sorted([row for row in observations if row["site"] == site["site"]], key=_observed_order)
+        rows = sorted(observations_by_site.get(site["site"], []), key=_observed_order)
         site["technical_observations"] = rows
         latest_per_url = {}
         for row in rows:

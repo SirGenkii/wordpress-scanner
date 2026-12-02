@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from .anomaly_campaign import _clock, _date, _fresh, _groups, wordpress_anomaly_report
 from .collection import collect_page, normalize_url
 from .link_policy import is_technical_helper_proof, read_link_policy_assessments
-from .paths import (LIMITS, VERSION as PATH_VERSION, _EXCLUDED, _scope_for_task, _selection,
+from .paths import (LIMITS, MAX_PAGES_PER_SITE, VERSION as PATH_VERSION, _EXCLUDED, _scope_for_task, _selection,
                     is_utility_url, path_report, run_path_check)
 from .qualification import _page_for_analysis
 from .refresh import _is_refusal
@@ -38,7 +38,7 @@ def _options(owner, limit, pages_per_site, max_age_hours):
     if type(limit) is not int or not 1 <= limit <= LIMITS["max_sites"]:
         raise ValueError("Sélection de 1 à 10 sites requise")
     if type(pages_per_site) is not int or not 1 <= pages_per_site <= LIMITS["pages_per_site"]:
-        raise ValueError("De 1 à 5 nouvelles pages par site requises")
+        raise ValueError(f"De 1 à {MAX_PAGES_PER_SITE} nouvelles pages par site requises")
     if type(max_age_hours) is not int or not 1 <= max_age_hours <= 48:
         raise ValueError("Publication récente de 1 à 48 heures requise")
 

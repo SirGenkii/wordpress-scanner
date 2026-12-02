@@ -2,7 +2,8 @@
 
 // Collected text is always rendered as text. No response HTML is inserted or run.
 const $ = (id) => document.getElementById(id);
-const model = {data: null, selected: new Set(), detailId: null, detail: null, detailRequest: 0, timer: null, loading: Promise.resolve(), noteDrafts: new Map(), reviewDrafts: new Map()};
+const model = {data: null, selected: new Set(), page: 0, detailId: null, detail: null, detailRequest: 0, timer: null, loading: Promise.resolve(), pendingStateReads: 0, noteDrafts: new Map(), reviewDrafts: new Map()};
+const PAGE_SIZE = 100;
 const labels = {
   detected: "Détecté", probable: "Probable", unknown: "Indéterminé", ambiguous: "Ambigu",
   not_observed: "Non observé", not_analyzed: "À analyser", observable: "Page observée",
@@ -100,6 +101,8 @@ function discoveryRunning() { return (model.data?.batches || []).some((batch) =>
 
 function loadState(batchId, quiet = false) {
   // Serialize refreshes: a background read must not swallow a post-action reload.
+  clearTimeout(model.timer);
+  model.pendingStateReads += 1;
   model.loading = model.loading.then(async () => {
     try {
       const previousBusy = isBusy() || (model.data?.refreshes || []).some((item) => ["pending", "running"].includes(item.state));
@@ -112,7 +115,7 @@ function loadState(batchId, quiet = false) {
       if (previousBusy && !data.busy && !(data.refreshes || []).some((item) => ["pending", "running"].includes(item.state)) && model.detailId !== null && $("site-dialog").open) await loadDetail(model.detailId);
       if (!quiet) message("", true);
     } catch (error) { notifyError(error); }
-    finally { schedulePoll(); }
+    finally { model.pendingStateReads -= 1; if (!model.pendingStateReads) schedulePoll(); }
   });
   return model.loading;
 }
@@ -121,16 +124,24 @@ function schedulePoll() {
   clearTimeout(model.timer);
   const hasPending = (model.data?.refreshes || []).some((item) => ["pending", "running"].includes(item.state)
     && !(model.data?.job?.error && model.data.job.batch_id === item.id));
-  if (isBusy() || hasPending || discoveryRunning()) model.timer = setTimeout(() => loadState(undefined, true), 3000);
-  else if (model.data) model.timer = setTimeout(checkRevision, 10000);
+  // A running collector does not require rebuilding the entire corpus every
+  // three seconds. Keep the dated view and check a small revision first.
+  if (!model.pendingStateReads) {
+    const interval = isBusy() || hasPending || discoveryRunning() ? 15000 : 10000;
+    model.timer = setTimeout(checkRevision, interval);
+  }
 }
 
 async function checkRevision() {
+  if (model.pendingStateReads) return;
+  if (!model.data) return loadState(undefined, true);
+  const displayed = model.data;
   try {
     const status = await request("/api/revision");
-    if (status.busy || status.revision !== model.data?.revision) return loadState(undefined, true);
+    if (model.pendingStateReads || model.data !== displayed) return;
+    if (Boolean(status.busy) !== Boolean(displayed.busy) || status.revision !== displayed.revision) return loadState(undefined, true);
   } catch { /* Keep the current dated view while the local server restarts. */ }
-  schedulePoll();
+  if (!model.pendingStateReads && model.data === displayed) schedulePoll();
 }
 
 function renderState() {
@@ -199,7 +210,7 @@ function renderLists(lists) {
     $("lists-content").append(node("p", "Aucune liste pour le moment. Ajoutez ensuite des sites depuis leur fiche.", "muted"));
   }
   for (const list of lists) {
-    const select = () => { $("list-filter").value = String(list.id); renderTable(); $("corpus").scrollIntoView({block: "start"}); };
+    const select = () => { $("list-filter").value = String(list.id); model.page = 0; renderTable(); $("corpus").scrollIntoView({block: "start"}); };
     const side = button("", select, "sidebar-list");
     side.append(node("span", list.name), node("span", list.site_count || 0));
     $("sidebar-lists").append(side);
@@ -234,9 +245,19 @@ function visibleSites() {
   });
 }
 
+function displayedSites(filtered = visibleSites()) {
+  model.page = Math.min(Math.max(0, model.page), Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1));
+  return filtered.slice(model.page * PAGE_SIZE, (model.page + 1) * PAGE_SIZE);
+}
+
 function renderTable() {
-  const sites = visibleSites();
-  $("result-count").textContent = sites.length;
+  const filtered = visibleSites();
+  const sites = displayedSites(filtered);
+  $("result-count").textContent = filtered.length;
+  $("corpus-page-range").textContent = filtered.length
+    ? `${model.page * PAGE_SIZE + 1}–${model.page * PAGE_SIZE + sites.length} sur ${filtered.length}` : "0 résultat";
+  $("corpus-page-previous").disabled = model.page === 0;
+  $("corpus-page-next").disabled = (model.page + 1) * PAGE_SIZE >= filtered.length;
   replace($("sites-body"));
   if (!sites.length) {
     const row = node("tr"); const cell = node("td", undefined, "empty-state"); cell.colSpan = 7;
@@ -733,12 +754,15 @@ function renderBrowser(observation, content) {
   block.append(details); content.append(block);
 }
 
-$("search").addEventListener("input", renderTable);
-for (const id of ["cms-filter", "review-filter", "list-filter", "front-filter", "browser-filter", "paths-filter"]) $(id).addEventListener("change", renderTable);
-$("reset-filters").addEventListener("click", () => { $("search").value = ""; for (const id of ["cms-filter", "review-filter", "list-filter", "front-filter", "browser-filter", "paths-filter"]) $(id).value = "all"; renderTable(); });
-$("batch-select").addEventListener("change", () => { model.selected.clear(); loadState($("batch-select").value); });
+function resetPageAndRender() { model.page = 0; renderTable(); }
+$("search").addEventListener("input", resetPageAndRender);
+for (const id of ["cms-filter", "review-filter", "list-filter", "front-filter", "browser-filter", "paths-filter"]) $(id).addEventListener("change", resetPageAndRender);
+$("reset-filters").addEventListener("click", () => { $("search").value = ""; for (const id of ["cms-filter", "review-filter", "list-filter", "front-filter", "browser-filter", "paths-filter"]) $(id).value = "all"; resetPageAndRender(); });
+$("batch-select").addEventListener("change", () => { model.selected.clear(); model.page = 0; loadState($("batch-select").value); });
+$("corpus-page-previous").addEventListener("click", () => { model.page -= 1; renderTable(); });
+$("corpus-page-next").addEventListener("click", () => { model.page += 1; renderTable(); });
 $("select-visible").addEventListener("change", () => {
-  const visible = visibleSites();
+  const visible = displayedSites();
   const targets = visible.slice(0, 10).map((site) => Number(site.site_id));
   if (targets.length && targets.every((id) => model.selected.has(id))) visible.forEach((site) => model.selected.delete(Number(site.site_id)));
   else for (const id of targets) { if (model.selected.size >= 10) break; model.selected.add(id); }

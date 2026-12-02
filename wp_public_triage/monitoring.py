@@ -48,7 +48,11 @@ def _managed_worker(job, probe):
     kind = job.get("kind")
     phase = {"export": "exporting", "recheck": "checking_paths", "campaign": "expanding_sources",
              "expansion": "expanding_sources", "research": "starting"}.get(kind, "starting")
-    effective = {**identity, "phase": phase, "phase_started_at": job.get("started_at") or identity.get("started_at"),
+    phase_started_at = job.get("started_at") or identity.get("started_at")
+    if kind == "campaign" and job.get("phase") == "checking_paths":
+        phase = "checking_paths"
+        phase_started_at = identity.get("phase_started_at") or job.get("path_checks_initialized_at") or phase_started_at
+    effective = {**identity, "phase": phase, "phase_started_at": phase_started_at,
                  "updated_at": job.get("last_activity_at") or job.get("updated_at")}
     return _worker({"worker": effective}, probe)
 
@@ -109,6 +113,8 @@ def _managed_current(store, job, legacy_key, legacy_plan, legacy_current, legacy
             other = _json(row["value"], {}) if row else {}
             return _current(store, other), None
     if kind in {"campaign", "expansion"}:
+        if job.get("phase") == "checking_paths" and job.get("current_path_campaign_id"):
+            return _current(store, {"current": {"kind": "paths", "id": job["current_path_campaign_id"]}}), None
         ident = job.get("campaign_id") or payload.get("campaign_id")
         return _current(store, {"current": {"kind": "expansion", "id": ident}}), None
     if kind == "recheck":
@@ -305,6 +311,54 @@ def _batch(store, ident):
     return store.one("SELECT id,city,source,state,elapsed_seconds,active_started_at FROM batches WHERE id=?", (ident,)) if ident else None
 
 
+def _manifest_batch(store, manifest):
+    """Resolve only children of this manifest, even before its state is saved."""
+    groups = [item for item in manifest.get("groups", [])[:100] if isinstance(item, dict)]
+    batch_ids = list(dict.fromkeys(item.get("batch_id") for item in groups
+                                  if isinstance(item.get("batch_id"), str) and len(item["batch_id"]) <= 100))
+    if batch_ids:
+        placeholders = ",".join("?" for _ in batch_ids)
+        running = store.one("SELECT id FROM batches WHERE id IN (" + placeholders + ") AND state='running' "
+                            "ORDER BY COALESCE(active_started_at,0) DESC,rowid DESC LIMIT 1", batch_ids)
+        if running:
+            return running["id"]
+    return next((item["batch_id"] for item in groups
+                 if item.get("batch_id") in batch_ids and item.get("state") not in FINISHED), None)
+
+
+def _current_activity(store, current, state, worker):
+    """Add bounded task facts; a configured slot is never counted as active."""
+    row = store.one("SELECT value FROM metadata WHERE key='operator_limits'")
+    settings = _json(row["value"], {}) if row else {}
+    configured = settings.get("public_http_concurrency", 1) if isinstance(settings, dict) else 1
+    limit = configured if type(configured) is int and 1 <= configured <= 4 else 1
+    result = {**current, "concurrency_limit": limit, "active_tasks": [],
+              "active_task_count": 0, "active_site_count": 0,
+              "active_tasks_truncated": False, "last_observation": None}
+    batch_id = current.get("batch_id")
+    if not batch_id:
+        return result
+    last = store.one("""SELECT o.id observation_id,o.observed_at,t.id task_id,t.url,t.kind
+                        FROM observations o JOIN tasks t ON t.id=o.task_id
+                        WHERE t.batch_id=? ORDER BY o.id DESC LIMIT 1""", (batch_id,))
+    if last:
+        result["last_observation"] = {"observation_id": last["observation_id"], "task_id": last["task_id"],
+                                      "url": _url(last["url"]), "task_kind": _text(last["kind"], 40),
+                                      "observed_at": last["observed_at"]}
+    if state not in {"running", "exporting"} or worker.get("confirmed_running") is not True or current.get("state") != "running":
+        return result
+    rows = store.rows("""SELECT id,url,kind,state,updated_at FROM tasks
+                         WHERE batch_id=? AND state='running' ORDER BY updated_at DESC,id DESC LIMIT 5""", (batch_id,))
+    result["active_tasks_truncated"] = len(rows) > 4
+    result["active_tasks"] = [{"task_id": task["id"], "url": _url(task["url"]),
+                               "task_kind": _text(task["kind"], 40), "state": task["state"],
+                               "updated_at": task["updated_at"]} for task in rows[:4]]
+    result["active_task_count"] = len(result["active_tasks"])
+    hosts = {urlsplit(task["url"]).hostname for task in result["active_tasks"] if task["url"]}
+    result["active_site_count"] = len({host[4:] if host.startswith("www.") else host for host in hosts if host})
+    return result
+
+
 def _current(store, plan):
     current = plan.get("current") or {}
     result = {"kind": _text(current.get("kind"), 40), "id": _text(current.get("id"), 100),
@@ -319,25 +373,14 @@ def _current(store, plan):
             result["batch_id"] = steps[index].get("batch_id")
     elif current.get("kind") == "paths":
         manifest = _metadata(store, "anomaly_campaign:", current.get("id"))
-        for group in manifest.get("groups", [])[:100]:
-            batch = _batch(store, group.get("batch_id"))
-            if batch and batch["state"] == "running":
-                result["batch_id"] = batch["id"]
-                break
-        if result["batch_id"] is None:
-            result["batch_id"] = next((g.get("batch_id") for g in manifest.get("groups", [])
-                                       if g.get("batch_id") and g.get("state") not in FINISHED), None)
+        result["batch_id"] = _manifest_batch(store, manifest)
     elif current.get("kind") in {"public_paths", "errors", "public_business_links"}:
         result["batch_id"] = current.get("id")
     elif current.get("kind") == "candidates":
         manifest = _metadata(store, "candidate_collection:", current.get("id"))
         # The exact candidate manifest may not expose a child yet; its unknown
         # state must not be replaced with an unrelated running batch.
-        for group in manifest.get("groups", [])[:100]:
-            batch = _batch(store, group.get("batch_id"))
-            if batch and batch["state"] == "running":
-                result["batch_id"] = batch["id"]
-                break
+        result["batch_id"] = _manifest_batch(store, manifest)
     batch = _batch(store, result["batch_id"])
     if batch:
         result.update(state=batch["state"], city=_text(batch["city"], 150),
@@ -453,6 +496,7 @@ def monitor_snapshot(store, *, as_of=None, worker_probe=None):
         state, reason, worker, current, effective_source = _effective_managed(
             store, managed, managed_job, managed_probes, complete_dated,
             legacy_key, plan, state, reason, worker, current)
+        current = _current_activity(store, current, state, worker)
         recent = _recent(store)
         latest = plan.get("large_wave_latest") or {}
         inventory = plan.get("last_inventory") or {}
@@ -489,9 +533,15 @@ def monitor_snapshot(store, *, as_of=None, worker_probe=None):
                                "retrieved": _integer(latest.get("retrieved_queries")),
                                "results": _integer(latest.get("search_results")),
                                "counted_at": latest.get("at")},
-                    "analysis": {"wordpress_sites": _integer(inventory.get("eligible_wordpress_sites")),
+                    "analysis": {"corpus_sites_total": _integer(inventory.get("corpus_sites_total")),
+                                 "wordpress_sites": _integer(inventory.get("eligible_wordpress_sites")),
                                  "checked_sites": _integer(inventory.get("checked_wordpress_sites")),
+                                 "checked_sites_total": _integer(inventory.get("checked_wordpress_sites_total")),
+                                 "stale_checked_sites": _integer(inventory.get("checked_wordpress_sites_stale")),
+                                 "never_checked_sites": _integer(inventory.get("never_checked_wordpress_sites")),
                                  "unchecked_sites": _integer(inventory.get("unchecked_wordpress_sites")),
+                                 "stale_anomaly_sites": _integer(inventory.get("stale_anomaly_sites")),
+                                 "max_age_hours": _integer(inventory.get("max_age_hours")),
                                  "anomaly_sites": _integer(inventory.get("count")), "counted_at": count_at},
                     "priority": priority}
         times = [plan.get("updated_at"), worker.get("updated_at"), current.get("updated_at"),

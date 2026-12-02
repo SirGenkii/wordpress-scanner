@@ -18,6 +18,7 @@ from .campaigns import campaign_configuration, run_campaign
 from .collection import collect_page
 from .dataforseo import DataForSEOClient, ProviderError, load_credentials
 from .growth import create_growth, run_growth
+from .paths import DEFAULT_PAGES_PER_SITE, MAX_PAGES_PER_SITE
 from .storage import DEFAULT_CAMPAIGN_API_CALLS, HARD_CAP, HARD_MAX_API_CALLS, BudgetExceeded, Store, dumps, now, usd
 
 
@@ -74,7 +75,7 @@ def _path_expansion_config(value):
         return None
     if (not isinstance(config, dict) or config.get("owner") != "hunt:" + value["id"]
             or type(config.get("max_batches")) is not int or not 1 <= config["max_batches"] <= 400
-            or type(config.get("pages_per_site")) is not int or not 1 <= config["pages_per_site"] <= 5
+            or type(config.get("pages_per_site")) is not int or not 1 <= config["pages_per_site"] <= MAX_PAGES_PER_SITE
             or type(value.get("path_expansion_batches_created")) is not int
             or value["path_expansion_batches_created"] < 0):
         raise ValueError("Configuration de l'extension de liens publics invalide")
@@ -115,7 +116,7 @@ def create_hunt(store, *, growth_parents=(), cities=DEFAULT_CITIES, target=50,
     resume. Cities are data, not extra providers or arbitrary search operators.
     """
     for name, value, maximum in (("target", target, 50), ("growth_rounds_per_source", growth_rounds_per_source, 3),
-                                  ("pages_per_site", pages_per_site, 5), ("max_check_campaigns", max_check_campaigns, 50),
+                                  ("pages_per_site", pages_per_site, MAX_PAGES_PER_SITE), ("max_check_campaigns", max_check_campaigns, 50),
                                   ("max_seconds", max_seconds, 86400)):
         if type(value) is not int or not 1 <= value <= maximum:
             raise ValueError(f"{name} doit être compris entre 1 et {maximum}")
@@ -315,12 +316,12 @@ def amend_api_call_limit(store, hunt_id, max_api_calls, *, reason):
     return True
 
 
-def enable_path_expansion(store, hunt_id, *, max_batches=400, pages_per_site=5):
+def enable_path_expansion(store, hunt_id, *, max_batches=400, pages_per_site=DEFAULT_PAGES_PER_SITE):
     """Explicitly add a finite second pass, never replacing existing quotas."""
     if type(max_batches) is not int or not 1 <= max_batches <= 400:
         raise ValueError("De 1 à 400 sous-lots d'extension requis")
-    if type(pages_per_site) is not int or not 1 <= pages_per_site <= 5:
-        raise ValueError("De 1 à 5 nouvelles pages publiées par site requises")
+    if type(pages_per_site) is not int or not 1 <= pages_per_site <= MAX_PAGES_PER_SITE:
+        raise ValueError(f"De 1 à {MAX_PAGES_PER_SITE} nouvelles pages publiées par site requises")
     value = _load(store, hunt_id)
     config = {"owner": "hunt:" + hunt_id, "max_batches": max_batches, "pages_per_site": pages_per_site}
     existing = _path_expansion_config(value)

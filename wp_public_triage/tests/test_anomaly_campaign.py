@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from wp_public_triage.anomaly_campaign import (
-    anomaly_campaign_report, create_anomaly_campaign, run_anomaly_campaign,
+    _create_campaign_from_inventory, anomaly_campaign_report, create_anomaly_campaign, run_anomaly_campaign,
     wordpress_anomaly_report,
 )
 from wp_public_triage.front import analyze_front_batch
@@ -71,6 +71,42 @@ class AnomalyCampaignTests(unittest.TestCase):
         self.assertEqual(signal['link_proofs'][0]['evidence']['anchor'], 'Service')
         self.assertTrue(dossier['wordpress'][0]['proof']['evidence'])
 
+    def test_freshness_ages_out_without_erasing_historical_check_or_constat(self):
+        parent, site_id = self.site()
+        other_parent, unchecked_site = self.site('https://unchecked.example/')
+        batch = create_path_check(self.store, 'all', [site_id])
+        date = datetime.now(timezone.utc).replace(microsecond=0)
+        pages = {'https://client.example/': html_page('https://client.example/', BODY + '<a href="/service/">Service</a>', fetched_at=date.isoformat()),
+                 'https://client.example/service/': html_page('https://client.example/service/', '<h1>404</h1>', status=404, fetched_at=date.isoformat())}
+        run_path_check(self.store, batch, collector=FakeCollector(pages), progress=lambda _: None)
+        fresh = wordpress_anomaly_report(self.store, as_of=date + timedelta(seconds=1))
+        self.assertEqual(fresh['summary']['checked_wordpress_sites'], 1)
+        self.assertEqual(fresh['summary']['checked_wordpress_sites_total'], 1)
+        self.assertEqual(fresh['summary']['checked_wordpress_sites_stale'], 0)
+        self.assertEqual(fresh['summary']['never_checked_wordpress_sites'], 1)
+        self.assertEqual(fresh['summary']['count'], 1)
+        self.assertEqual(fresh['summary']['stale_anomaly_sites'], 0)
+        future = date + timedelta(hours=49)
+        old = wordpress_anomaly_report(self.store, as_of=future)
+        self.assertEqual(old['summary']['checked_wordpress_sites'], 0)
+        self.assertEqual(old['summary']['checked_wordpress_sites_total'], 1)
+        self.assertEqual(old['summary']['checked_wordpress_sites_stale'], 1)
+        self.assertEqual(old['summary']['never_checked_wordpress_sites'], 1)
+        self.assertEqual(old['summary']['max_age_hours'], 48)
+        self.assertEqual(old['summary']['count'], 0)
+        self.assertEqual(old['summary']['stale_anomaly_sites'], 1)
+        self.assertEqual(old['sites'], [])
+        self.assertEqual(old['excluded'], [])
+        self.assertEqual(set(old['unchecked_wordpress_site_ids']), {site_id, unchecked_site})
+        # A later successful observation of the exact URL supersedes the old
+        # error for both the strict current report and the aggregate old count.
+        self.observe(parent, 'https://client.example/service/', BODY,
+                     fetched_at=(date + timedelta(hours=48, minutes=1)).isoformat())
+        updated = wordpress_anomaly_report(self.store, as_of=future)
+        self.assertEqual(updated['summary']['count'], 0)
+        self.assertEqual(updated['summary']['stale_anomaly_sites'], 0)
+        self.assertEqual(updated['summary']['checked_wordpress_sites_total'], 1)
+
     def test_old_agency_reference_404_alone_is_excluded(self):
         parent, site_id = self.site()
         self.observe(parent, 'https://client.example/ancienne-reference/', status=404)
@@ -78,6 +114,10 @@ class AnomalyCampaignTests(unittest.TestCase):
         self.assertEqual(report['summary']['count'], 0)
         self.assertIn('unpublished_or_stale_reference_error', [row['reason'] for row in report['excluded']])
         self.assertEqual(report['eligible_wordpress_site_ids'], [site_id])
+        old = wordpress_anomaly_report(self.store, as_of=datetime.now(timezone.utc) + timedelta(hours=49))
+        self.assertEqual(old['summary']['stale_anomaly_sites'], 0)
+        self.assertEqual(old['sites'], [])
+        self.assertEqual(old['excluded'], [])
 
     def test_technical_helper_errors_are_excluded_from_historical_results(self):
         parent, site_id = self.site()
@@ -210,6 +250,51 @@ class AnomalyCampaignTests(unittest.TestCase):
         self.assertEqual(set(report['sites'][0]['site_ids']), {first, second})
         self.assertEqual(report['summary']['eligible_wordpress_sites'], 1)
 
+    def test_historical_counts_merge_proved_aliases_without_double_counting_current_constats(self):
+        parent, first = self.site('https://client.example/')
+        other_parent, second = self.site('https://www.client.example/')
+        date = datetime.now(timezone.utc).replace(microsecond=0)
+        for site_id, url in ((first, 'https://client.example/'), (second, 'https://www.client.example/')):
+            batch = create_path_check(self.store, 'all', [site_id], pages_per_site=1)
+            run_path_check(self.store, batch, collector=FakeCollector({
+                url: html_page(url, '', status=500, fetched_at=date.isoformat()),
+            }), progress=lambda _: None)
+        future = date + timedelta(hours=49)
+        before = wordpress_anomaly_report(self.store, as_of=future)
+        self.assertEqual(before['summary']['checked_wordpress_sites_total'], 2)
+        self.assertEqual(before['summary']['stale_anomaly_sites'], 2)
+        observation_id = self.store.one("SELECT id FROM observations ORDER BY id LIMIT 1")['id']
+        with self.store.transaction():
+            self.store.db.execute('INSERT INTO aliases(site_id,observation_id,url,destination,status) VALUES (?,?,?,?,?)',
+                                  (first, observation_id, 'https://www.client.example/', 'https://client.example/', 301))
+        after = wordpress_anomaly_report(self.store, as_of=future)
+        self.assertEqual(after['summary']['checked_wordpress_sites_total'], 1)
+        self.assertEqual(after['summary']['checked_wordpress_sites_stale'], 1)
+        self.assertEqual(after['summary']['stale_anomaly_sites'], 1)
+        self.assertEqual(after['sites'], [])
+        self.observe(parent, 'https://client.example/', status=500,
+                     fetched_at=(future - timedelta(hours=1)).isoformat())
+        mixed = wordpress_anomaly_report(self.store, as_of=future)
+        self.assertEqual(mixed['summary']['count'], 1)
+        self.assertEqual(mixed['summary']['stale_anomaly_sites'], 0)
+
+    def test_historical_technical_helper_proof_cannot_add_to_stale_count(self):
+        from wp_public_triage.link_policy import prepare_link_policy_assessments
+        from wp_public_triage.tests.test_link_policy import HELPER, SCRIPT, TOKEN, URL
+        parent, site_id = self.site(URL)
+        date = datetime.now(timezone.utc).replace(microsecond=0)
+        batch = create_path_check(self.store, 'all', [site_id], pages_per_site=2)
+        pages = {URL: html_page(URL, BODY + HELPER + SCRIPT, fetched_at=date.isoformat()),
+                 URL + TOKEN: html_page(URL + TOKEN, '', status=404, fetched_at=date.isoformat())}
+        with patch('wp_public_triage.paths.is_protected_email_anchor', return_value=False):
+            run_path_check(self.store, batch, collector=FakeCollector(pages), progress=lambda _: None)
+        self.assertEqual(prepare_link_policy_assessments(self.store)['helper_links'], 1)
+        report = wordpress_anomaly_report(self.store, as_of=date + timedelta(hours=49))
+        self.assertEqual(report['summary']['stale_anomaly_sites'], 0)
+        self.assertEqual(report['summary']['checked_wordpress_sites_total'], 1)
+        self.assertEqual(report['sites'], [])
+        self.assertEqual(report['excluded'], [])
+
     def test_temporary_or_nonroot_alias_does_not_merge_target_count(self):
         parent, first = self.site('https://client.example/')
         other_parent, second = self.site('https://www.client.example/')
@@ -311,7 +396,7 @@ class AnomalyCampaignTests(unittest.TestCase):
 
     def test_read_only_report_and_invalid_selection(self):
         parent, site_id = self.site()
-        for args in ({'limit': 101}, {'limit': True}, {'pages_per_site': 6}, {'site_ids': [999999]}, {'site_ids': []}):
+        for args in ({'limit': 101}, {'limit': True}, {'pages_per_site': 21}, {'pages_per_site': True}, {'site_ids': [999999]}, {'site_ids': []}):
             with self.subTest(args=args):
                 with self.assertRaises(ValueError):
                     create_anomaly_campaign(self.store, **args)
@@ -321,6 +406,63 @@ class AnomalyCampaignTests(unittest.TestCase):
             self.assertEqual(report['state'], 'pending')
             self.assertEqual(report['summary']['child_batches'], 0)
             self.assertEqual(report['global']['summary']['count'], 0)
+
+    def test_twenty_page_campaign_keeps_default_and_committed_child_budgets(self):
+        _, site_id = self.site()
+        ordinary = create_anomaly_campaign(self.store, [site_id])
+        ordinary_before = anomaly_campaign_report(self.store, ordinary)['campaign']
+        self.assertEqual(ordinary_before['pages_per_site'], 5)
+        deep = create_anomaly_campaign(self.store, [site_id], pages_per_site=20)
+        collector = FakeCollector({'https://client.example/': html_page('https://client.example/', BODY, fetched_at=now())})
+        result = run_anomaly_campaign(self.store, deep, collector=collector, progress=lambda _: None)
+        self.assertEqual(result['state'], 'complete')
+        self.assertEqual(result['campaign']['pages_per_site'], 20)
+        self.assertEqual(result['children'][0]['limits']['pages_per_site'], 20)
+        self.assertEqual(result['campaign']['max_gets'], 200)
+        self.assertEqual(result['campaign']['max_seconds'], 600)
+        self.assertEqual(anomaly_campaign_report(self.store, ordinary)['campaign'], ordinary_before)
+
+    def test_private_creation_reuses_internal_inventory_without_rebuilding_report(self):
+        _, site_id = self.site()
+        inventory = wordpress_anomaly_report(self.store)
+        counts = {table: self.store.one('SELECT COUNT(*) n FROM ' + table)['n']
+                  for table in ('batches', 'observations', 'http_calls', 'api_calls')}
+        with patch('wp_public_triage.anomaly_campaign.wordpress_anomaly_report', side_effect=AssertionError('No duplicate inventory calculation')):
+            campaign = _create_campaign_from_inventory(self.store, inventory, [site_id, site_id], pages_per_site=20)
+            manifest = json.loads(self.store.one('SELECT value FROM metadata WHERE key=?', ('anomaly_campaign:' + campaign,))['value'])
+            self.assertEqual(manifest['site_ids'], [site_id])
+            self.assertEqual(manifest['pages_per_site'], 20)
+            self.assertEqual(manifest['max_gets'], 200)
+            self.assertEqual(manifest['max_seconds'], 600)
+            for selected in ([999999], [True], [], ['1']):
+                with self.subTest(selected=selected), self.assertRaises(ValueError):
+                    _create_campaign_from_inventory(self.store, inventory, selected)
+        for table, count in counts.items():
+            self.assertEqual(self.store.one('SELECT COUNT(*) n FROM ' + table)['n'], count)
+
+    def test_private_manifest_keeps_parent_transaction_atomic(self):
+        _, site_id = self.site()
+        inventory = wordpress_anomaly_report(self.store)
+        with self.assertRaisesRegex(RuntimeError, 'parent interruption'):
+            with self.store.transaction():
+                campaign = _create_campaign_from_inventory(self.store, inventory, [site_id])
+                raise RuntimeError('parent interruption')
+        self.assertIsNone(self.store.one('SELECT value FROM metadata WHERE key=?', ('anomaly_campaign:' + campaign,)))
+
+    def test_public_creation_validates_before_heavy_report_and_checks_fresh_eligibility(self):
+        _, site_id = self.site()
+        with patch('wp_public_triage.anomaly_campaign.wordpress_anomaly_report', side_effect=AssertionError('Invalid input must not rebuild inventory')):
+            for options in ({'limit': 0}, {'pages_per_site': 21}, {'site_ids': [True]}, {'site_ids': '1'}):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    create_anomaly_campaign(self.store, **options)
+        with patch('wp_public_triage.anomaly_campaign.wordpress_anomaly_report', wraps=wordpress_anomaly_report) as fresh:
+            with self.assertRaises(ValueError):
+                create_anomaly_campaign(self.store, [999999])
+            fresh.assert_called_once_with(self.store)
+        with patch('wp_public_triage.anomaly_campaign.wordpress_anomaly_report', wraps=wordpress_anomaly_report) as fresh:
+            campaign = create_anomaly_campaign(self.store, [site_id])
+            fresh.assert_called_once_with(self.store)
+        self.assertIsNotNone(self.store.one('SELECT value FROM metadata WHERE key=?', ('anomaly_campaign:' + campaign,)))
 
 
 if __name__ == '__main__':

@@ -115,6 +115,18 @@ class ResearchRunnerTests(unittest.TestCase):
         self.assertEqual(retained["state"], "interrupted")
         self.assertEqual(retained["priority_queue"][-1]["id"], "b" * 12)
 
+    def test_higher_page_ceiling_does_not_deepen_automatic_discovery_followups(self):
+        from wp_public_triage.provider_settings import set_limits
+        set_limits(self.store, {"max_pages_per_site": 20})
+        plan = {**self.plan, "priority_queue": []}
+        self.save(plan)
+        inventory = {**self.inventory, "unchecked_wordpress_site_ids": [123]}
+        with patch("wp_public_triage.research_runner.create_anomaly_campaign", return_value="b" * 12) as create, \
+                patch("wp_public_triage.research_runner.candidate_selection", return_value={"selections": []}):
+            _followup(self.store, self.key, plan, inventory)
+        self.assertEqual(create.call_args.kwargs["pages_per_site"], 5)
+        self.assertEqual(self.store.api_totals()["calls"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

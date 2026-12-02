@@ -100,13 +100,15 @@ function renderAges() {
 
 function renderBanner(data) {
   const state = data.state || "unknown", available = data.available !== false;
-  byId("run-banner").className = `run-banner tone-${stateTone(state)}`;
+  const queueEmpty = state === "stopped" && data.effective_source === "managed";
+  byId("run-banner").className = `run-banner tone-${queueEmpty ? "neutral" : stateTone(state)}`;
   byId("run-banner").setAttribute("aria-busy", "false");
   const titles = {running: "Collecte et analyse en cours", complete: "Traitement terminé", interrupted: "Traitement interrompu",
     error: "Le traitement a rencontré une erreur", stopped: "Traitement arrêté", waiting: "Traitement en attente",
     exporting: "Production des exports en cours", paused: "Traitement en pause", pending: "Campagne planifiée",
     unknown: "Exécution à confirmer"};
-  const title = available ? titles[state] || clean(data.state_label, 120) || titles.unknown : "Aucune campagne suivie";
+  const title = queueEmpty ? "File de traitement vide"
+    : available ? titles[state] || clean(data.state_label, 120) || titles.unknown : "Aucune campagne suivie";
   setText("run-title", title);
   setText("run-description", clean(data.reason, 600) || (available
     ? "L’état du traitement est lu depuis la base locale."
@@ -129,7 +131,7 @@ function renderBanner(data) {
   if (state === "complete" && data.plan?.finished_at) activity.append(document.createTextNode(`Fin : ${date(data.plan.finished_at, true)}`));
   activity.hidden = !activity.childNodes.length;
   const freshness = byId("freshness-notice");
-  freshness.hidden = !data.freshness?.stale;
+  freshness.hidden = queueEmpty || !data.freshness?.stale;
   if (!freshness.hidden) freshness.textContent = data.worker?.confirmed_running === true
     ? "Le collecteur est actif. Le dernier point de reprise est ancien ; un traitement long peut encore être en cours."
     : "Le dernier point de reprise est ancien. L’état du processus est distingué de la date des observations.";
@@ -140,17 +142,32 @@ function renderMetrics(data) {
   const searches = data.progress?.search || {}, analysis = data.progress?.analysis || {};
   ratio("search-value", searches.retrieved, searches.planned);
   progress("search-progress", searches.retrieved, searches.planned, "Recherches récupérées");
-  setText("search-note", count(searches.results) !== null ? `${fmt(searches.results)} résultats moteurs · qualification à poursuivre.` : "Recherches reçues, distinctes des sites analysés.");
+  setText("search-note", count(searches.results) !== null ? `${fmt(searches.results)} résultats de recherche.` : "Recherches reçues pour la vague régionale.");
   const waves = Array.isArray(data.waves) ? data.waves.slice(0, 20) : [];
   const stepsKnown = waves.length && waves.every((w) => count(w.steps_finished) !== null && count(w.steps_total) !== null);
   const stepsDone = stepsKnown ? waves.reduce((sum, w) => sum + w.steps_finished, 0) : null;
   const stepsTotal = stepsKnown ? waves.reduce((sum, w) => sum + w.steps_total, 0) : null;
-  ratio("steps-value", stepsDone, stepsTotal); progress("steps-progress", stepsDone, stepsTotal, "Étapes des campagnes suivies");
+  ratio("steps-value", stepsDone, stepsTotal); progress("steps-progress", stepsDone, stepsTotal, "Étapes de la vague historique");
   setText("steps-note", "Étapes traitées, y compris celles bornées par une limite.");
-  ratio("checked-value", analysis.checked_sites, analysis.wordpress_sites);
-  progress("checked-progress", analysis.checked_sites, analysis.wordpress_sites, "Parcours WordPress contrôlés");
-  setText("checked-note", count(analysis.unchecked_sites) !== null ? `${fmt(analysis.unchecked_sites)} sites sans contrôle récent de parcours.` : "Sites WordPress avec un contrôle public récent.");
+  const age = count(analysis.max_age_hours);
+  const windowLabel = age > 0 ? `${fmt(age)} h` : null;
+  ratio("checked-value", analysis.checked_sites_total, analysis.wordpress_sites);
+  progress("checked-progress", analysis.checked_sites_total, analysis.wordpress_sites, "Parcours WordPress contrôlés, cumul");
+  setText("checked-note", count(analysis.checked_sites) !== null
+    ? `Dont ${fmt(analysis.checked_sites)} contrôlés récemment${windowLabel ? ` (${windowLabel})` : " (durée non renseignée)"}.`
+    : "Contrôles récents non renseignés.");
+  const historicalPaths = [];
+  if (count(analysis.stale_checked_sites) !== null) historicalPaths.push(`${fmt(analysis.stale_checked_sites)} avec contrôle ancien`);
+  if (count(analysis.never_checked_sites) !== null) historicalPaths.push(`${fmt(analysis.never_checked_sites)} jamais contrôlés`);
+  setText("checked-history-note", count(analysis.checked_sites_total) === null
+    ? "Cumul non calculé pour cet inventaire."
+    : historicalPaths.length ? historicalPaths.join(" · ") + "." : "Répartition historique non renseignée.");
+  setText("anomaly-label", windowLabel ? `Anomalies récentes à vérifier (${windowLabel})` : "Anomalies récentes à vérifier");
   setText("anomaly-value", fmt(analysis.anomaly_sites));
+  setText("anomaly-note", windowLabel ? "Constats datés dans la fenêtre de fraîcheur." : "Constats récents · durée non renseignée.");
+  setText("anomaly-history-note", count(analysis.stale_anomaly_sites) !== null
+    ? `${fmt(analysis.stale_anomaly_sites)} sites avec constat ancien sans constat récent. État actuel à confirmer.`
+    : "Historique des constats non calculé.");
   setText("inventory-date", analysis.counted_at ? `Inventaire calculé le ${date(analysis.counted_at, true)}. Un contrôle sans signal ne certifie pas le fonctionnement complet.` : "La date du dernier calcul d’inventaire n’est pas renseignée.");
 }
 
@@ -180,7 +197,34 @@ function renderCurrent(data) {
       content.append(element("p", message));
       content.append(element("p", `Dernier état du lot : ${stateLabel(state).toLowerCase()}.`, "detail-meta"));
     }
-    if (current.url) {
+    if (Array.isArray(current.active_tasks)) {
+      const tasks = current.active_tasks.slice(0, 4), limit = count(current.concurrency_limit);
+      const overview = element("div", null, "current-concurrency");
+      const unknownActivity = ["unknown", "interrupted"].includes(data.state) && data.worker?.confirmed_running !== true;
+      overview.append(element("strong", unknownActivity ? "Activité des pages non confirmée" : `${tasks.length} page${tasks.length > 1 ? "s" : ""} en cours de traitement`));
+      if (limit !== null) overview.append(element("span", `Limite configurée : ${fmt(limit)} site${limit > 1 ? "s" : ""} simultané${limit > 1 ? "s" : ""}.`, "detail-meta"));
+      content.append(overview);
+      if (tasks.length) {
+        const list = element("ul", null, "active-task-list");
+        for (const task of tasks) {
+          const row = element("li");
+          row.append(task.url ? externalLink(task.url, task.url) : element("span", "URL non renseignée"));
+          row.append(element("span", `${kindLabels[task.task_kind] || "Page publique"}${task.updated_at ? ` · démarrée le ${date(task.updated_at, true)}` : ""}`, "detail-meta"));
+          list.append(row);
+        }
+        content.append(list);
+      } else content.append(element("p", "Aucune page n’est actuellement signalée en cours. Le collecteur peut analyser les réponses ou préparer le prochain lot.", "detail-meta"));
+      if (limit !== null && tasks.length < limit && active) content.append(element("p", "Les visites d’un même site restent successives ; le nombre en cours peut être inférieur à la limite.", "detail-meta"));
+      const last = current.last_observation;
+      if (last?.url) {
+        const p = element("p", null, "last-observation"); p.append(document.createTextNode("Dernière observation reçue : "), externalLink(last.url, last.url));
+        content.append(p);
+        if (last.observed_at) content.append(element("p", `Observation datée du ${date(last.observed_at, true)}.`, "detail-meta"));
+      } else if (current.url && !tasks.length) {
+        const p = element("p", "Adresse du dernier événement de tâche : ");
+        p.append(externalLink(current.url, current.url)); content.append(p);
+      }
+    } else if (current.url) {
       const p = element("p");
       if (lastRecorded) p.append(document.createTextNode("Dernière URL traitée : "));
       p.append(externalLink(current.url, current.url)); content.append(p);
@@ -189,7 +233,7 @@ function renderCurrent(data) {
     for (const [key, label] of [["done", "terminées"], ["pending", "en attente"], ["running", "en cours"], ["blocked", "bloquées"], ["skipped", "écartées du traitement"]]) {
       if (count(counts[key]) !== null && counts[key] > 0) pieces.push(`${fmt(counts[key])} ${label}`);
     }
-    if (pieces.length) content.append(element("p", `Tâches : ${pieces.join(" · ")}.`, "detail-meta"));
+    if (pieces.length) content.append(element("p", `Tâches enregistrées : ${pieces.join(" · ")}.`, "detail-meta"));
     if (current.updated_at) content.append(element("p", `Dernier événement du lot : ${date(current.updated_at, true)}.`, "detail-meta"));
   });
 }
@@ -211,10 +255,10 @@ function renderPriority(data) {
 
 function renderWaves(data) {
   const waves = Array.isArray(data.waves) ? data.waves.slice(0, 20) : [];
-  setText("waves-count", `${fmt(waves.length)} campagne${waves.length > 1 ? "s" : ""}`);
+  setText("waves-count", `${fmt(waves.length)} groupe${waves.length > 1 ? "s" : ""}`);
   renderOnce("waves", waves, () => {
     const content = byId("waves-content"); content.replaceChildren();
-    if (!waves.length) { empty(content, "Aucune campagne de recherche enregistrée."); return; }
+    if (!waves.length) { empty(content, "Aucune vague régionale historique enregistrée."); return; }
     for (const wave of waves) {
       const card = element("article", null, "wave-card"), top = element("div", null, "wave-top");
       top.append(element("h3", clean(wave.label, 180) || "Campagne de recherche"), tag(wave.state)); card.append(top);

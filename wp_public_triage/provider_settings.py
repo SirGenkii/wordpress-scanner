@@ -16,20 +16,22 @@ import stat
 import uuid
 
 from .dataforseo import Credentials, ProviderError, load_credentials
+from .paths import MAX_PAGES_PER_SITE
 from .storage import BudgetExceeded, dumps, microusd, now, usd
 
 PROVIDERS = {
     "dataforseo": {"id": "dataforseo", "label": "DataForSEO", "connector_supported": True},
-    "firecrawl": {"id": "firecrawl", "label": "Firecrawl", "connector_supported": False},
+    "firecrawl": {"id": "firecrawl", "label": "Firecrawl", "connector_supported": True},
     "scrapfly": {"id": "scrapfly", "label": "Scrapfly", "connector_supported": False},
     "scrapingbee": {"id": "scrapingbee", "label": "ScrapingBee", "connector_supported": False},
 }
 DEFAULT_LIMITS = {"daily_api_usd": None, "daily_api_calls": None,
                   "max_gets_per_campaign": 300, "max_seconds_per_campaign": 600,
-                  "max_pages_per_site": 5, "max_api_calls_per_campaign": 1000, "paused": False}
+                  "max_pages_per_site": MAX_PAGES_PER_SITE, "max_api_calls_per_campaign": 1000,
+                  "public_http_concurrency": 1, "paused": False}
 _INTEGER_LIMITS = {"daily_api_calls": 100000, "max_gets_per_campaign": 300,
-                   "max_seconds_per_campaign": 600, "max_pages_per_site": 5,
-                   "max_api_calls_per_campaign": 1000}
+                   "max_seconds_per_campaign": 600, "max_pages_per_site": MAX_PAGES_PER_SITE,
+                   "max_api_calls_per_campaign": 1000, "public_http_concurrency": 4}
 MAX_VAULT_BYTES = 65536
 
 
@@ -218,6 +220,16 @@ def provider_credentials(db_path):
     return load_credentials(Path(os.environ.get("WP_LEGACY_CREDENTIALS_FILE", ".env.local")))
 
 
+def firecrawl_credentials(db_path):
+    try:
+        entry = _read_vault(db_path, _cipher()).get("firecrawl", {})
+        if not entry.get("enabled"):
+            raise ProviderError("Accès Firecrawl non configuré ou désactivé")
+        return _credential(entry.get("api_key"))
+    except VaultError:
+        raise ProviderError("Accès Firecrawl indisponible : coffre verrouillé ou illisible") from None
+
+
 def get_limits(store):
     row = store.one("SELECT value FROM metadata WHERE key='operator_limits'")
     return {**DEFAULT_LIMITS, **(json.loads(row["value"]) if row else {})}
@@ -256,7 +268,7 @@ def limit_status(store):
             "notice": "Plafonds locaux additionnels ; les plafonds persistants et ceux du fournisseur restent appliqués. Les limites de campagne concernent les nouveaux travaux."}
 
 
-def check_operator_api(store, additional_microusd, *, new_call=False):
+def check_operator_api(store, additional_microusd, *, new_call=False, calls_needed=1):
     row = store.one("SELECT value FROM metadata WHERE key='operator_limits'")
     if row is None:
         return
@@ -264,7 +276,10 @@ def check_operator_api(store, additional_microusd, *, new_call=False):
     daily = settings["daily_usage"]
     if additional_microusd and settings["daily_api_usd"] is not None and daily["committed_microusd"] + additional_microusd > microusd(settings["daily_api_usd"]):
         raise OperatorLimitDeferred("Plafond quotidien local API atteint ; reprise différée (UTC)")
-    if new_call and settings["daily_api_calls"] is not None and daily["calls"] >= settings["daily_api_calls"]:
-        raise OperatorLimitDeferred("Nombre quotidien local d'appels API atteint ; reprise différée (UTC)")
+    if new_call and settings["daily_api_calls"] is not None:
+        if calls_needed > settings["daily_api_calls"]:
+            raise BudgetExceeded("Plafond quotidien local inférieur au nombre d’appels nécessaires")
+        if daily["calls"] + calls_needed > settings["daily_api_calls"]:
+            raise OperatorLimitDeferred("Nombre quotidien local d'appels API atteint ; reprise différée (UTC)")
 
 
