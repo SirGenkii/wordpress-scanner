@@ -3,8 +3,8 @@
 // Shared navigation only. Each view keeps its own controller and data requests.
 (() => {
   const page = document.body.dataset.workspace;
-  if (!["console", "corpus", "monitor", "prospects"].includes(page)) return;
-  const standalone = ["corpus", "monitor", "prospects"];
+  if (!["console", "corpus", "monitor", "prospects", "availability"].includes(page)) return;
+  const standalone = ["corpus", "monitor", "prospects", "availability"];
   const make = (tag, className, label) => {
     const element = document.createElement(tag);
     if (className) element.className = className;
@@ -13,6 +13,7 @@
   };
   const paths = {
     incidents: "M5 21V4m0 0c5-4 9 4 14 0v10c-5 4-9-4-14 0",
+    availability: "M3 4h18v13H3Zm6 17h6m-3-4v4M5 11h4l2-4 3 7 2-3h3",
     corpus: "m12 3 10 5-10 5L2 8l10-5ZM3 12l9 5 9-5M3 17l9 5 9-5",
     prospects: "M5 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M14 8a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM17 5a3 3 0 0 1 0 6m2 4a4 4 0 0 1 2 4v2",
     campaigns: "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z",
@@ -30,6 +31,7 @@
   };
   const items = [
     ["incidents", "Incidents à examiner", "/#incidents"],
+    ["availability", "Anomalies HTTP", "/anomalies"],
     ["corpus", "Corpus de sites", "/corpus"],
     ["prospects", "Prospects", "/prospects"],
     ["campaigns", "Campagnes", "/#campaigns"],
@@ -80,14 +82,14 @@
   if (header) {
     const breadcrumb = make("div", "breadcrumb", "WordPress");
     const separator = make("span", "", "/"); separator.setAttribute("aria-hidden", "true");
-    const title = make("strong", "", page === "corpus" ? "Corpus de sites" : page === "monitor" ? "Suivi de la collecte" : page === "prospects" ? "Prospects" : "Incidents");
+    const title = make("strong", "", page === "corpus" ? "Corpus de sites" : page === "monitor" ? "Suivi de la collecte" : page === "prospects" ? "Prospects" : page === "availability" ? "Anomalies HTTP" : "Incidents");
     title.id = "breadcrumb-page"; breadcrumb.append(separator, title);
     const actions = make("div", "topbar-right");
     if (page === "console") {
       for (const id of ["connection-label", "refresh-console"]) {
         const control = document.getElementById(id); if (control) actions.append(control);
       }
-    } else actions.append(make("span", "workspace-context", page === "prospects" ? "Répertoire commercial" : "Collecte et analyse"));
+    } else actions.append(make("span", "workspace-context", page === "prospects" ? "Répertoire commercial" : page === "availability" ? "Observations de disponibilité" : "Collecte et analyse"));
     header.replaceChildren(breadcrumb, actions);
   }
   const setActive = () => {

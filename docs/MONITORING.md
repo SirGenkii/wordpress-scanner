@@ -3,12 +3,14 @@
 La console de gestion est désormais la page `/` : campagnes, revérifications,
 exports, fournisseurs et limites. `/monitor` conserve le suivi détaillé et
 `/corpus` la revue des sites. `/prospects` présente les candidats commerciaux
-avec provenance datée et revue humaine, dans une vue distincte légère. Le [guide VPS](DEPLOYMENT.md) décrit le démarrage
+avec provenance datée et revue humaine, dans une vue distincte légère.
+`/anomalies` présente les dernières observations de disponibilité HTTP déjà
+analysées, avec les 404/410 seules masquées par défaut. Le [guide VPS](DEPLOYMENT.md) décrit le démarrage
 avec worker, stockage persistant et authentification. Les commandes agent restent
 utilisables localement sur la base, ou les agents peuvent analyser les archives
 JSONL/CSV téléchargées dans l'onglet Exports.
 
-Les vues partagent le même menu : incidents, prospects, corpus, campagnes, suivi,
+Les vues partagent le même menu : incidents, anomalies HTTP, prospects, corpus, campagnes, suivi,
 exports et fournisseurs/limites. Les filtres et listes restent dans le corpus ;
 les preuves sont accessibles dans les fiches. Son tableau demande une réponse
 compacte (`/api/state?view=compact`), tandis que les fiches et exports conservent

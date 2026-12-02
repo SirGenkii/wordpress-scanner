@@ -293,6 +293,8 @@ class Handler(BaseHTTPRequestHandler):
             static = {"/": ("console.html", "text/html"), "/manage": ("console.html", "text/html"),
                       "/console.css": ("console.css", "text/css"), "/console.js": ("console.js", "text/javascript"),
                       "/workspace.css": ("workspace.css", "text/css"), "/workspace.js": ("workspace.js", "text/javascript"),
+                      "/anomalies": ("availability.html", "text/html"), "/anomalies/": ("availability.html", "text/html"),
+                      "/availability.css": ("availability.css", "text/css"), "/availability.js": ("availability.js", "text/javascript"),
                       "/prospects": ("prospects.html", "text/html"), "/prospects/": ("prospects.html", "text/html"),
                       "/prospects.css": ("prospects.css", "text/css"), "/prospects.js": ("prospects.js", "text/javascript"),
                       "/corpus": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"), "/app.js": ("app.js", "text/javascript"),
@@ -376,6 +378,16 @@ class Handler(BaseHTTPRequestHandler):
                         if not re.fullmatch(r"[0-9]{1,3}", raw_limit):
                             raise ValueError("Nombre de points invalide")
                         return self._send(200, inventory_history(store, limit=int(raw_limit)))
+                    if parsed.path == "/api/manage/availability":
+                        from .availability import availability_catalog
+                        if set(params) - {"category", "period", "search", "limit", "offset"} or any(len(values) != 1 for values in params.values()):
+                            raise ValueError("Paramètres de disponibilité non reconnus")
+                        raw_limit, raw_offset = params.get("limit", ["25"])[0], params.get("offset", ["0"])[0]
+                        if not re.fullmatch(r"[0-9]{1,3}", raw_limit) or not re.fullmatch(r"[0-9]{1,7}", raw_offset):
+                            raise ValueError("Pagination de disponibilité invalide")
+                        return self._send(200, availability_catalog(store,
+                            category=params.get("category", ["server"])[0], period=params.get("period", ["all"])[0],
+                            search=params.get("search", [""])[0], limit=int(raw_limit), offset=int(raw_offset)))
                     if parsed.path == "/api/manage/prospects":
                         from .prospects import prospect_catalog
                         if set(params) - {"channel", "decision", "search", "order", "limit", "offset"} or any(len(values) != 1 for values in params.values()):

@@ -1213,3 +1213,43 @@ figé ; 1 319 tests dans le sous-dossier (106,806 s). Journaux
 `data/jobs/prospects-search-{root,subdir}-20261202.log`.
 Registre après l'essai : 924 appels, 0,324600 USD engagés ; quatre crédits
 Firecrawl confirmés. HTTP local et worker actifs.
+
+### Liste de disponibilité HTTP — 2 décembre 2026 (suite)
+
+**Demande du propriétaire :** une page directe des sites avec anomalies,
+en masquant les sites présentant seulement des 404, en réutilisant les
+analyses du collecteur existant.
+
+**Implémenté :** `/anomalies` et GET authentifié
+`/api/manage/availability`, menu commun et lien depuis l'inventaire. La
+projection ne retient que les statuts HTTP d'observations déjà analysées
+(5xx hors 503, 503 séparées, 404/410 seules masquées par défaut), sans
+afficher les chemins en erreur, diagnostics, versions ou signaux de sécurité.
+Elle est distincte du répertoire commercial et du rapport strict récent.
+Liste paginée, recherche domaine, période cumulée/récente/ancienne, preuve
+WordPress datée et compteurs de groupes disjoints. Les observations
+ultérieures et non analysées, refus, exclusions, alias prouvés et
+publications de liens conservées sont pris en compte ; anciennes 404 de
+sous-pages hors liste. Aucun appel fournisseur, nouvelle visite, modification
+de registre, écriture en base ni action commerciale depuis cette vue.
+[Guide de lecture](docs/MONITORING.md#vue-anomalies-http).
+
+**Vérification réelle en lecture seule :** le 2 décembre à 17:53 UTC,
+HTTP 200, six sites dans la sélection par défaut (trois réponses 5xx
+hors 503 et trois 503) et six sites avec 404/410 seules dans le filtre
+dédié ; réponse en 5,54 s. La projection est volontairement plus étroite
+que l'inventaire des constats, sans déduction sur l'état actuel ou la
+cause. L'aperçu local distinct sur 127.0.0.1:8767/anomalies ne lance
+aucun worker et ne permet aucune mutation ; la console principale et
+son worker n'ont pas été arrêtés. La route du dépôt sera intégrée au
+service principal lors de son prochain redémarrage normal.
+
+**Validation :** 1 327 tests dans chacun des deux chemins prescrits
+(99,203 s / 94,163 s), journaux
+`data/jobs/availability-{root,subdir}-20261202.log`. Les nouvelles fixtures
+vérifient notamment le filtre initial, les 503, les dates, la résolution
+par observation ultérieure, le refus, le CMS, les publications non
+contredites, les alias, les exclusions, la pagination, l'authentification,
+l'absence d'écriture et la non-divulgation des diagnostics. Recette
+Chromium synthétique à 320/390/900/1440 px, pagination, filtres et
+réinitialisation, sans débordement ni erreur JS.

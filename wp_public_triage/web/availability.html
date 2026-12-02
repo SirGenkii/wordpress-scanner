@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Anomalies HTTP · WP Public Triage</title>
+  <link rel="stylesheet" href="/prospects.css">
+  <link rel="stylesheet" href="/workspace.css">
+  <link rel="stylesheet" href="/availability.css">
+  <script src="/workspace.js" defer></script>
+  <script src="/availability.js" defer></script>
+</head>
+<body data-workspace="availability">
+  <a class="skip-link" href="#main">Aller au contenu</a>
+  <aside class="sidebar" aria-label="Navigation principale">
+    <a class="brand" href="/">Public Triage</a>
+    <nav><a class="nav-link active" href="/anomalies" aria-current="page">Anomalies HTTP</a><a class="nav-link" href="/">Incidents</a><a class="nav-link" href="/corpus">Corpus</a><a class="nav-link" href="/prospects">Prospects</a></nav>
+  </aside>
+  <div class="workspace">
+    <header class="topbar"><div class="breadcrumb">WordPress <span>/</span> <strong>Anomalies HTTP</strong></div></header>
+    <main id="main" tabindex="-1">
+      <div class="page-heading">
+        <div><p class="eyebrow">OBSERVATIONS DE DISPONIBILITÉ · LECTURE SEULE</p><h1>Sites avec anomalies HTTP</h1><p class="page-intro">Consultez les réponses publiques déjà analysées, y compris les constats anciens. Les pages introuvables seules sont masquées par défaut. Une réponse en erreur ne démontre ni panne générale, ni problème de sécurité, ni besoin d’intervention.</p></div>
+        <div class="heading-actions"><a class="button secondary" href="/#incidents">Vue d’ensemble</a><button id="refresh-availability" class="button primary" type="button">Actualiser</button></div>
+      </div>
+      <section class="availability-metrics" aria-label="Sites distincts par type de réponse">
+        <article class="availability-metric"><span class="metric-caption">Erreurs serveur (5xx hors 503)</span><strong id="count-server">—</strong><small>Dernières réponses publiques conservées</small></article>
+        <article class="availability-metric temporary"><span class="metric-caption">Service indisponible (503)</span><strong id="count-temporary">—</strong><small>Maintenance temporaire possible</small></article>
+        <article class="availability-metric missing"><span class="metric-caption">404 / 410 seules</span><strong id="count-missing">—</strong><small>Masquées dans la sélection par défaut</small></article>
+      </section>
+      <section class="panel filters-panel" aria-labelledby="availability-filters-heading">
+        <div class="panel-heading"><h2 id="availability-filters-heading">Filtrer les observations</h2><p>Un site est compté une seule fois dans cette sélection. La période et la recherche s’appliquent à tous les résultats.</p></div>
+        <form id="availability-filters" class="availability-filters" role="search">
+          <label for="availability-search">Domaine<input id="availability-search" name="search" type="search" maxlength="120" placeholder="Rechercher un domaine" autocomplete="off"></label>
+          <label for="availability-category">Type de constat<select id="availability-category" name="category"><option value="server">5xx · sans les 404 seules</option><option value="all">Tous les constats HTTP</option><option value="missing">404 / 410 seules</option></select></label>
+          <label for="availability-period">Période<select id="availability-period" name="period"><option value="all">Tous les constats conservés</option><option value="recent">Récents · dernières 48 h</option><option value="historical">Anciens · plus de 48 h</option></select></label>
+          <div class="filter-actions"><button class="button primary" type="submit">Appliquer</button><button class="button secondary" type="button" id="reset-availability">Réinitialiser</button></div>
+        </form>
+      </section>
+      <section class="panel results-panel" aria-labelledby="availability-results-heading">
+        <div class="panel-header"><div><h2 id="availability-results-heading">Constats datés</h2><p id="availability-date">Date de lecture non renseignée.</p></div><span id="availability-total" class="count-pill">—</span></div>
+        <p id="availability-status" class="status-line" role="status" aria-live="polite">Lecture des observations…</p>
+        <p id="availability-error" class="notice" role="alert" hidden>Impossible de lire les observations. Actualisez pour réessayer.</p>
+        <div id="availability-results" aria-busy="true"><p class="empty-state">Chargement des analyses conservées…</p></div>
+        <div class="pagination"><span id="availability-range">—</span><div><button id="availability-previous" class="button secondary small" type="button" disabled>Précédent</button><button id="availability-next" class="button secondary small" type="button" disabled>Suivant</button></div></div>
+      </section>
+      <p class="page-footnote">Cette vue couvre uniquement les statuts HTTP conservés pour l’accueil et les liens publics effectivement observés. Les constats anciens ne certifient pas un état actuel. Les refus, les observations sans analyse exploitable, les exclusions humaines et les 404 anciennes de sous-pages ne sont pas traités comme des pannes. Les preuves WordPress historiques sont datées séparément. Aucun signal de sécurité ni classement commercial n’est utilisé.</p>
+      <footer><span>WP Public Triage · Disponibilité</span><span>Aucune nouvelle visite ni consommation API.</span></footer>
+    </main>
+  </div>
+</body>
+</html>

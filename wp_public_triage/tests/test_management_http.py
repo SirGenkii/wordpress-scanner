@@ -59,8 +59,8 @@ class ManagementHTTPTests(unittest.TestCase):
         return result
 
     def test_all_corpus_settings_and_download_routes_require_authentication(self):
-        for path in ("/", "/corpus", "/monitor", "/prospects", "/prospects.css", "/prospects.js", "/workspace.css", "/workspace.js", "/api/manage/bootstrap", "/api/manage/settings",
-                     "/api/manage/jobs", "/api/manage/inventory-history", "/api/manage/prospects", "/api/manage/exports/download?id=" + "a" * 32):
+        for path in ("/", "/corpus", "/monitor", "/prospects", "/prospects.css", "/prospects.js", "/anomalies", "/availability.css", "/availability.js", "/workspace.css", "/workspace.js", "/api/manage/bootstrap", "/api/manage/settings",
+                     "/api/manage/jobs", "/api/manage/inventory-history", "/api/manage/prospects", "/api/manage/availability", "/api/manage/exports/download?id=" + "a" * 32):
             status, headers, body = self.request(path, auth=False)
             self.assertEqual(status, 401, path)
             self.assertIn("Basic", headers["WWW-Authenticate"])
@@ -86,6 +86,25 @@ class ManagementHTTPTests(unittest.TestCase):
         self.assertEqual(packet["points"][-1]["summary"]["eligible_wordpress_sites"], 42)
         self.assertIsNone(packet["points"][-1]["summary"]["checked_wordpress_sites_total"])
         self.assertNotIn(b"MUST_NOT_LEAK", raw)
+        with Store(self.db, readonly=True) as store:
+            self.assertEqual(store.api_totals()["calls"], 0)
+            self.assertEqual(store.one("SELECT COUNT(*) n FROM http_calls")["n"], 0)
+
+    def test_availability_route_is_bounded_authenticated_and_read_only(self):
+        for path in ("/anomalies", "/anomalies/", "/availability.css", "/availability.js"):
+            self.assertEqual(self.request(path)[0], 200)
+        for query in ("limit=0", "limit=101", "offset=-1", "category=security", "period=unknown",
+                      "period=all&period=recent", "unknown=1"):
+            self.assertEqual(self.request("/api/manage/availability?" + query)[0], 400, query)
+        with patch.object(Store, "purge_raw", side_effect=AssertionError("GET must not mutate")), \
+                patch("wp_public_triage.server.snapshot", side_effect=AssertionError("No full corpus snapshot")):
+            status, headers, raw = self.request("/api/manage/availability")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        packet = json.loads(raw)
+        self.assertEqual(packet["total"], 0)
+        self.assertEqual(packet["sites"], [])
+        self.assertEqual(packet["counts"], {"server": 0, "temporary": 0, "missing": 0})
         with Store(self.db, readonly=True) as store:
             self.assertEqual(store.api_totals()["calls"], 0)
             self.assertEqual(store.one("SELECT COUNT(*) n FROM http_calls")["n"], 0)

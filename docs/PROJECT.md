@@ -192,6 +192,14 @@ réels ; les anciens chiffres 0.7 ci-dessus restent un bilan historique daté.
   et l'outil d'analyse des anomalies publiques du front, sans transformer ces indices
   en diagnostic de compromission.
 
+**Demande du 2 décembre (suite) :** faciliter l'accès à une liste des sites
+avec anomalies, sans les simples 404 par défaut, à partir du collecteur
+existant. **Choix local réversible :** une page distincte de disponibilité
+HTTP (`/anomalies`), qui lit les constats datés conservés sans relance, avec
+filtre récent/ancien et 503 séparées. Cette page ne convertit pas les signaux
+de sécurité en sélection commerciale ; le répertoire commercial reste
+indépendant. Voir [le guide du suivi](MONITORING.md#vue-anomalies-http).
+
 ## 2. Finalité commerciale
 
 La sortie utile est un site dont l'identité, la provenance et, plus tard, le problème public sont vérifiables. Le nombre brut de domaines ne mesure pas cette valeur.
